@@ -9,6 +9,8 @@ Traverse filesystem, add batch jobs (video, music, audiobooks, books), automatic
 
 #### Notes:
 - This is made for a specific tracker
+- IF IT'S NOT A MOVIE/TV SHOW BE CAREFUL (Including Anime) DOUBLE CHECK ALL SETTINGS
+- Sometimes the release group gets dropped off the title
 - Vibe coded as hell and for free so expect some bugs.
   
 #### Example config.json
