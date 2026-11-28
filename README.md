@@ -1,9 +1,5 @@
 This is made for hosting on your seedbox/server that's already seeding torrents from other trackers, upload them as new torrents to 0df, and start cross-seeding.
 
-    ./run_web.sh [--host 127.0.0.1] [--port 8765] [--root /] [--jobs 1]
-
-Open the URL it prints out at first that includes the token.
-
 #### Description:
 - WebUI
 - Filesystem traversal
@@ -28,7 +24,7 @@ Open the URL it prints out at first that includes the token.
 2. Populate announce_url, tmdb_api_key, tracker_api_token, upload_endpoint, and info for your download client.
 4. Run
 ```
-./run_web.sh --host (host ip) --root (download directory)
+./run_web.sh [--host 127.0.0.1] [--port 8765] [--root /] [--jobs 1]
 ```
 5. Open the link with `?token=` it prints out in your browser
 5. Have fun!
