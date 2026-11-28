@@ -19,7 +19,7 @@ This is made for hosting on your seedbox/server that's already seeding torrents 
 - Running as the same user as qbittorrent may help with permissions. You can also create a new user that's in the same group as qbittorrent as well. Most settings can be changed in webui, best practice to set your default settings here.
 
 #### First time startup
-1. Download the codebase:
+1. Download the codebase on your seedbox:
 ```
 git clone https://github.com/nazklx/aaodf.git
 cd aaodf
