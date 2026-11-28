@@ -2,6 +2,8 @@
 // All DOM is built with h() + textContent, so file names can never inject markup.
 
 const $ = (s) => document.querySelector(s);
+const API_PREFIX = "/aaodf-api";
+const apiPath = (url) => url.startsWith("/api/") ? API_PREFIX + url : url;
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -26,7 +28,7 @@ Element.prototype.replaceChildren = function (...kids) {
 };
 
 async function api(method, url, body) {
-  const r = await fetch(url, {
+  const r = await fetch(apiPath(url), {
     method, credentials: "same-origin",
     headers: body !== undefined ? { "Content-Type": "application/json" } : { "Accept": "application/json" },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -73,7 +75,7 @@ function drawLightbox() {
   const img = lb.list[lb.i];
   if (!img) { box.hidden = true; return; }
   box.hidden = false; box.replaceChildren(
-    h("img", { src: `/api/outputs/${enc(lb.dir)}/image/${enc(img.name)}?v=${img.mtime}`, alt: img.name }),
+    h("img", { src: apiPath(`/api/outputs/${enc(lb.dir)}/image/${enc(img.name)}?v=${img.mtime}`), alt: img.name }),
     h("div", { class: "bar2" },
       h("button", { class: "btn", onclick: (e) => { e.stopPropagation(); step(-1); } }, "‹ Prev"),
       h("span", {}, `${lb.i + 1} / ${lb.list.length} · ${img.name} · ${fmtSize(img.size)}`),
@@ -144,7 +146,7 @@ function Gallery(dir, { editable = true } = {}) {
     if (!loaded) { grid.replaceChildren(h("div", { class: "empty" }, "Loading…")); return; }
     grid.replaceChildren(...images.map((img, idx) => h("div", { class: "card" + (sel.has(img.name) ? (keepMode ? " sel keep" : " sel") : "") },
       mode.editable && h("input", { type: "checkbox", checked: sel.has(img.name), onchange: (e) => { e.target.checked ? sel.add(img.name) : sel.delete(img.name); draw(); } }),
-      h("img", { loading: "lazy", src: `/api/outputs/${enc(dir)}/thumb/${enc(img.name)}?v=${img.mtime}`, alt: img.name,
+      h("img", { loading: "lazy", src: apiPath(`/api/outputs/${enc(dir)}/thumb/${enc(img.name)}?v=${img.mtime}`), alt: img.name,
         onclick: () => openLightbox(dir, images, idx, mode.editable && !keepMode ? (names) => del(names) : null) }),
       h("div", { class: "cap" }, h("span", {}, img.name.replace(/^.*_frame_/, "frame ").replace(".png", "")), h("span", {}, fmtSize(img.size))))));
     if (!images.length) grid.replaceChildren(h("div", { class: "empty" }, "No images"));
@@ -922,7 +924,7 @@ const libLoad = guard(async () => {
   const { outputs } = await api("GET", "/api/outputs");
   lib.root.replaceChildren(h("div", { class: "row" }, h("h2", { class: "grow" }, "Generated screenshots"), h("button", { class: "btn", onclick: libLoad }, "Refresh")),
     outputs.length ? h("div", { class: "grid outputs" }, outputs.map((o) => h("div", { class: "card", onclick: () => { state.lib = o.name; libLoad(); } },
-      o.cover ? h("img", { loading: "lazy", src: `/api/outputs/${enc(o.name)}/thumb/${enc(o.cover)}`, alt: "" }) : h("div", { class: "empty" }, "no images"),
+      o.cover ? h("img", { loading: "lazy", src: apiPath(`/api/outputs/${enc(o.name)}/thumb/${enc(o.cover)}`), alt: "" }) : h("div", { class: "empty" }, "no images"),
       h("div", { class: "title", title: o.name }, o.name.replace(/^UPLOAD\./, "")),
       h("div", { class: "cap" }, h("span", {}, `${o.images} image(s)${o.job ? " · active" : ""}`), h("span", {}, fmtTime(o.mtime)))))) : h("div", { class: "empty" }, "Nothing generated yet."));
 });
@@ -948,9 +950,33 @@ const NUM_RANGE = {
   musicbrainz_request_interval: [1, 60], openlibrary_request_interval: [0, 60],
 };
 
+const DESCRIPTION_OPTIONS = {
+  video: {
+    title: "Title", year: "Year", overview: "Synopsis", tagline: "Tagline", genres: "Genres",
+    runtime: "Runtime", release_date: "Release or air date", status: "Status",
+    language: "Original language", countries: "Production country", networks: "TV networks",
+    creators: "Creators", seasons: "Season count", episodes: "Episode count",
+    homepage: "Official website", tmdb: "TMDB link", imdb: "IMDb link", tvdb: "TVDB link",
+    poster: "Poster image", screenshots: "Screenshot section",
+  },
+  music: {
+    title: "Album title", creator: "Artist", year: "Year", label: "Record label",
+    country: "Release country", barcode: "Barcode", status: "Release status",
+    format: "Format", type: "Release type", genres: "Genres", track_count: "Track count",
+    tracklist: "Tracklist", source_link: "MusicBrainz link", cover: "Cover image",
+  },
+  book: {
+    title: "Book title", author: "Author", year: "First publication year",
+    publisher: "Publisher", isbn: "ISBN", pages: "Page count", language: "Language",
+    subjects: "Subjects", description: "Book description", edition_count: "Edition count",
+    source_link: "Open Library link", cover: "Cover image",
+  },
+};
+
 const settingsLoad = guard(async () => {
   const c = state.config = await api("GET", "/api/config");
   const draft = { secrets: {} };
+  const descriptionDraft = JSON.parse(JSON.stringify(c.description_fields || {}));
   const bool = (k, label) => h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!c[k], onchange: (e) => (draft[k] = e.target.checked) }), label);
   const select = (k, label, options, hint = "") => {
     const el = h("select", { onchange: (e) => (draft[k] = e.target.value) }, options.map(([v, text]) => h("option", { value: v }, text)));
@@ -975,9 +1001,36 @@ const settingsLoad = guard(async () => {
     clientField("category", "qBittorrent category (optional)"), clientField("tags", "qBittorrent tags (optional)"),
     clientField("save_path", "qBittorrent save path (optional)"), clientField("download_dir", "Transmission download directory (optional)"));
   const save = async () => {
+    draft.description_fields = descriptionDraft;
     if (clientDraft.type) draft.download_client = clientDraft;
     else draft.download_client = null;
     await api("PUT", "/api/config", draft); toast("Saved"); files.opts = null; state.dupOpts = null; settingsLoad();
+  };
+  const descriptionGroup = (kind, title) => {
+    descriptionDraft[kind] ||= {};
+    const definitions = DESCRIPTION_OPTIONS[kind];
+    const content = h("div", { class: "description-options" });
+    const group = h("section", { class: "description-group" },
+      h("div", { class: "row" }, h("h3", { class: "grow" }, title),
+        h("button", { class: "btn small", type: "button", onclick: () => update(true) }, "Select all"),
+        h("button", { class: "btn small", type: "button", onclick: () => update(false) }, "Clear")),
+      content);
+    function update(value) {
+      for (const key of Object.keys(definitions)) descriptionDraft[kind][key] = value;
+      draw();
+    }
+    function draw() {
+      content.replaceChildren(Object.entries(definitions).map(([key, label]) =>
+        h("label", { class: "chk" },
+          h("input", {
+            type: "checkbox",
+            checked: descriptionDraft[kind][key] ?? !!c.description_fields?.[kind]?.[key],
+            onchange: (e) => { descriptionDraft[kind][key] = e.target.checked; },
+          }),
+          label)));
+    }
+    draw();
+    return group;
   };
   $("#tab-settings").replaceChildren(h("div", { class: "panel form" },
     h("h2", {}, "Tracker and uploader settings"),
@@ -995,7 +1048,12 @@ const settingsLoad = guard(async () => {
     select("media_type", "Default media type", MEDIA_TYPES, "Auto-detect uses the file types (an .m4b or a folder named ‘audiobook’ / ‘unabridged’ is an audiobook; other audio is music). Can be overridden per job."),
     bool("musicbrainz_enabled", "Look up music on MusicBrainz"), bool("openlibrary_enabled", "Look up audiobooks and books on Open Library"),
     bool("require_metadata_match", "Skip the upload when there is no match (nothing to link to)"),
-    bool("include_cover_in_description", "Put the cover image at the top of the description"),
+    h("h2", {}, "Generated description"),
+    h("p", { class: "muted small" }, "Choose which available provider details appear in new torrent descriptions. Recommended fields are enabled by default; missing API fields are skipped automatically."),
+    h("div", { class: "description-customizer" },
+      descriptionGroup("video", "Video · TMDB"),
+      descriptionGroup("music", "Music · MusicBrainz"),
+      descriptionGroup("book", "Books and audiobooks · Open Library")),
     select("book_name_order", "Book / audiobook folder names", [["author_title", "Author - Title"], ["title_author", "Title - Author"]], "Only used when the files carry no usable tags."),
     field("music_category_id", "Music category id", "number"), field("music_type_id", "Music type id", "number"),
     field("audiobook_category_id", "Audiobook category id", "number"), field("audiobook_type_id", "Audiobook type id", "number"),

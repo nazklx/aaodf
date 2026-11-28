@@ -610,7 +610,7 @@ def search_raw(query: str, cancel: threading.Event | None = None) -> tuple[list[
         raise RuntimeError("TRACKER_API_TOKEN is empty; tracker duplicate search cannot run.")
     endpoint = _tracker_search_url()
     if not endpoint.startswith(("http://", "https://")):
-        raise RuntimeError("Set upload_endpoint or tracker_search_endpoint in config.json before scanning.")
+        raise RuntimeError("Configure upload_endpoint or tracker_search_endpoint in Settings before scanning.")
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     records: list[dict] = []
     page, truncated, first_len, previous = 1, False, 0, None

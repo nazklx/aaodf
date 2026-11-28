@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
-import json
 import os
 import secrets
 import shutil
@@ -14,14 +13,21 @@ from pathlib import Path
 
 from flask import Flask, Response, abort, jsonify, make_response, redirect, request, send_file, send_from_directory
 
-from src.config import MEDIA_TYPES
+from src.config import (
+    DESCRIPTION_FIELD_DEFAULTS,
+    MEDIA_TYPES,
+    has_configured_secret,
+    load_config,
+    save_config,
+)
 from src.media import file_class
 from .jobs import ACTIVE, OUTPUT, ROOT, STATE_DIR, JobManager, clean_options, clean_plan_edits, inspect_target
 from .scanner import ScanBusy, ScanManager, ScanTooLarge, path_size
 
 SENSITIVE = ("announce_url", "tmdb_api_key", "tracker_api_token", "upload_endpoint")
 BOOL_KEYS = ("confirm_before_upload", "anonymous_upload", "personal_release", "stream_optimized",
-             "musicbrainz_enabled", "openlibrary_enabled", "require_metadata_match", "include_cover_in_description")
+             "musicbrainz_enabled", "openlibrary_enabled", "require_metadata_match", "include_cover_in_description",
+             "setup_completed")
 STR_KEYS = ("group_separator", "run_as_user", "tracker_search_endpoint", "metadata_user_agent")
 # Base URLs of the metadata services (must be http(s)); the link fields are the optional extra upload
 # form field names that carry the MusicBrainz / Open Library link to the tracker.
@@ -32,14 +38,31 @@ NUM_KEYS = ("screenshot_count", "screenshot_start_seconds", "screenshot_interval
             "media_resolution_id", "metadata_timeout_seconds")
 FLOAT_KEYS = {"musicbrainz_request_interval": (1.0, 60.0), "openlibrary_request_interval": (0.0, 60.0)}
 _LINK_FIELD_RE = re.compile(r"^[A-Za-z0-9_.\-\[\]]{0,64}$")
-# Default promotion flags (set in config.json, overridable per job); read-only in the web UI.
+# Default promotion flags (saved with the user settings, overridable per job); read-only in the web UI.
 PROMO_KEYS = ("free", "free_days", "doubleup", "doubleup_days", "featured")
 MAX_ENTRIES = 5000
 COOKIE = "aaodf_token"
+API_PREFIX = "/aaodf-api"
+
+
+class ApiPrefixMiddleware:
+    """Keep this Flask UI's API routes out of the workspace's shared /api path."""
+
+    def __init__(self, app):
+        self.app = app
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO", "")
+        if path == API_PREFIX:
+            environ["PATH_INFO"] = "/api"
+        elif path.startswith(API_PREFIX + "/"):
+            environ["PATH_INFO"] = path[len(API_PREFIX):]
+        return self.app(environ, start_response)
 
 
 def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
     app = Flask(__name__, static_folder=str(Path(__file__).parent / "static"), static_url_path="/static")
+    app.wsgi_app = ApiPrefixMiddleware(app.wsgi_app)
     manager = JobManager(max_concurrent)
     scanner = ScanManager()
     fs_root = fs_root.resolve()
@@ -331,28 +354,44 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
         return jsonify(ok=True)
 
     # ---------- settings ----------
-    from src.config import DEFAULT_CONFIG
-
     def read_cfg() -> dict:
-        cfg = dict(DEFAULT_CONFIG)
-        try:
-            cfg.update(json.loads((ROOT / "config.json").read_text(encoding="utf-8")))
-        except Exception:
-            pass
-        return cfg
+        return load_config()
+
+    def clean_description_fields(raw: object) -> dict:
+        if not isinstance(raw, dict):
+            raise ValueError("description_fields must be an object")
+        unknown_kinds = set(raw) - set(DESCRIPTION_FIELD_DEFAULTS)
+        if unknown_kinds:
+            raise ValueError("Unknown description media type: " + ", ".join(sorted(unknown_kinds)))
+        cleaned = {}
+        for kind, defaults in DESCRIPTION_FIELD_DEFAULTS.items():
+            group = raw.get(kind, {})
+            if not isinstance(group, dict):
+                raise ValueError(f"description_fields.{kind} must be an object")
+            unknown_fields = set(group) - set(defaults)
+            if unknown_fields:
+                raise ValueError(f"Unknown {kind} description field: " + ", ".join(sorted(unknown_fields)))
+            cleaned[kind] = {}
+            for field, default in defaults.items():
+                value = group.get(field, default)
+                if not isinstance(value, bool):
+                    raise ValueError(f"description_fields.{kind}.{field} must be true or false")
+                cleaned[kind][field] = value
+        return cleaned
 
     @app.get("/api/config")
     def config_get():
         cfg = read_cfg()
         out = {k: cfg.get(k) for k in (BOOL_KEYS + STR_KEYS + NUM_KEYS + PROMO_KEYS + URL_KEYS
                                        + LINK_FIELD_KEYS + tuple(ENUM_KEYS) + tuple(FLOAT_KEYS))}
+        out["description_fields"] = clean_description_fields(cfg.get("description_fields"))
         client = cfg.get("download_client")
         if isinstance(client, dict) and client:
             out["download_client"] = {k: client.get(k, "") for k in ("type", "url", "username", "category", "tags", "save_path", "download_dir")}
             out["download_client"]["password_set"] = bool(client.get("password"))
         else:
             out["download_client"] = None
-        out["secrets"] = {k: bool(str(cfg.get(k, "")).strip() not in ("", "#")) for k in SENSITIVE}
+        out["secrets"] = {k: has_configured_secret(cfg.get(k)) for k in SENSITIVE}
         return jsonify(out)
 
     @app.put("/api/config")
@@ -362,6 +401,11 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
         for k in BOOL_KEYS:
             if k in body:
                 cfg[k] = bool(body[k])
+        if "description_fields" in body:
+            try:
+                cfg["description_fields"] = clean_description_fields(body["description_fields"])
+            except ValueError as exc:
+                abort(400, str(exc))
         for k in STR_KEYS:
             if k in body:
                 cfg[k] = str(body[k]).strip()
@@ -435,12 +479,7 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
             v = body.get("secrets", {}).get(k)
             if isinstance(v, str) and v.strip():
                 cfg[k] = v.strip()
-        path = ROOT / "config.json"
-        tmp = path.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=4)
-        tmp.replace(path)
+        save_config(cfg)
         return config_get()
 
     @app.get("/api/tools")

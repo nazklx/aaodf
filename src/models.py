@@ -11,6 +11,7 @@ class TmdbInfo:
     overview: str
     imdb_id: int = 0
     tvdb_id: int = 0
+    extra: dict = field(default_factory=dict)
 
     @property
     def label(self) -> str:

@@ -1,16 +1,47 @@
 from __future__ import annotations
+import copy
 import json
 import os
 from pathlib import Path
 
-# AAODF_CONFIG lets the web UI run a job with per-job overrides
-CONFIG_FILE = Path(os.environ.get("AAODF_CONFIG") or "config.json")
+# config.json is the checked-in, credential-free default profile. The web UI writes
+# user values to config.user.json, which is ignored by git.
+# AAODF_CONFIG lets the web UI run a job with per-job overrides.
+CONFIG_TEMPLATE_FILE = Path(__file__).resolve().parent.parent / "config.json"
+CONFIG_FILE = Path(os.environ.get("AAODF_CONFIG") or "config.user.json")
+
+DESCRIPTION_FIELD_DEFAULTS = {
+    "video": {
+        "title": True, "year": True, "overview": True, "tagline": False, "genres": True,
+        "runtime": True, "release_date": False, "status": False, "language": True,
+        "countries": True, "networks": False, "creators": False, "seasons": False,
+        "episodes": False, "homepage": False, "tmdb": True, "imdb": True, "tvdb": True,
+        "poster": False, "screenshots": True,
+    },
+    "music": {
+        "title": True, "creator": True, "year": True, "label": True, "country": False,
+        "barcode": False, "status": False, "format": True, "type": False, "genres": True,
+        "track_count": False, "tracklist": True, "source_link": True, "cover": True,
+    },
+    "book": {
+        "title": True, "author": True, "year": True, "publisher": True, "isbn": True,
+        "pages": True, "language": True, "subjects": True, "description": True,
+        "edition_count": False, "source_link": True, "cover": True,
+    },
+}
+
+DESCRIPTION_FIELD_OPTIONS = {
+    "video": tuple(DESCRIPTION_FIELD_DEFAULTS["video"]),
+    "music": tuple(DESCRIPTION_FIELD_DEFAULTS["music"]),
+    "book": tuple(DESCRIPTION_FIELD_DEFAULTS["book"]),
+}
 
 DEFAULT_CONFIG = {
-    "announce_url": "#",
-    "tmdb_api_key": "#",
-    "tracker_api_token": "#",
-    "upload_endpoint": "#",
+    "announce_url": "",
+    "tmdb_api_key": "",
+    "tracker_api_token": "",
+    "upload_endpoint": "",
+    "setup_completed": False,
     "confirm_before_upload": True,
     "anonymous_upload": False,
     "personal_release": False,
@@ -40,6 +71,8 @@ DEFAULT_CONFIG = {
     "require_metadata_match": True,
     # Put the cover (Cover Art Archive / Open Library covers) at the top of the description.
     "include_cover_in_description": True,
+    # Metadata fields included in generated descriptions. Users can customize each media type.
+    "description_fields": copy.deepcopy(DESCRIPTION_FIELD_DEFAULTS),
     # MusicBrainz and Open Library ask API clients to identify themselves: put a contact in here,
     # e.g. "aaodf/1.0 ( you@example.com )".
     "metadata_user_agent": "aaodf/1.0 (+https://github.com/nazklx/aaodf)",
@@ -81,16 +114,120 @@ RESOLUTION_IDS = {
 
 MEDIA_TYPES = ("auto", "video", "music", "audiobook", "book")
 
-def load_config() -> dict:
-    if not CONFIG_FILE.exists():
-        CONFIG_FILE.write_text(json.dumps(DEFAULT_CONFIG, indent=4), encoding="utf-8")
+_PLACEHOLDER_SECRETS = {
+    "",
+    "#",
+    "long api read access token",
+    "api token from your user settings in tracker",
+    "https://tracker.com/announce/xayz4add",
+    "https://tracker.com/api/upload",
+}
+
+
+def has_configured_secret(value: object) -> bool:
+    """Return false for empty values and the sample credentials from older templates."""
+    if not isinstance(value, str):
+        return bool(value)
+    return value.strip().lower() not in _PLACEHOLDER_SECRETS
+
+
+def _read_json_object(path: Path) -> dict | None:
     try:
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        config = DEFAULT_CONFIG.copy()
-        config.update(data)
-        return config
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
     except Exception:
-        return DEFAULT_CONFIG.copy()
+        return None
+
+
+def _base_config() -> dict:
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    template = _read_json_object(CONFIG_TEMPLATE_FILE)
+    if template:
+        config.update(template)
+    return config
+
+
+def _write_config_file(path: Path, data: dict, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as file:
+        json.dump(data, file, indent=4)
+    tmp.replace(path)
+
+
+def _clean_legacy_example(data: dict) -> dict:
+    cleaned = copy.deepcopy(data)
+    for key in ("announce_url", "tmdb_api_key", "tracker_api_token", "upload_endpoint"):
+        if not has_configured_secret(cleaned.get(key)):
+            cleaned[key] = ""
+    client = cleaned.get("download_client")
+    sample_client = {
+        "type": "qbittorrent",
+        "url": "http://localhost:8080",
+        "username": "admin",
+        "category": "upload-movie",
+        "tags": "",
+        "save_path": "/qbittorrent/downloads/movies",
+        "password": "password",
+    }
+    if isinstance(client, dict) and all(client.get(key) == value for key, value in sample_client.items()):
+        cleaned["download_client"] = None
+    elif isinstance(client, dict) and client.get("password") == "password":
+        client = dict(client)
+        client["password"] = ""
+        cleaned["download_client"] = client
+    if cleaned.get("metadata_user_agent") == "aaodf/1.0 ( you@example.com )":
+        cleaned["metadata_user_agent"] = DEFAULT_CONFIG["metadata_user_agent"]
+    return cleaned
+
+
+def _setup_is_complete(config: dict) -> bool:
+    return all(has_configured_secret(config.get(key)) for key in (
+        "announce_url", "tracker_api_token", "upload_endpoint",
+    ))
+
+
+def _migrate_legacy_config() -> dict | None:
+    # Existing releases stored user settings directly in config.json. If that file
+    # differs from the new safe template, preserve it in the private runtime file.
+    if os.environ.get("AAODF_CONFIG"):
+        return None
+    legacy = _read_json_object(CONFIG_TEMPLATE_FILE)
+    if not legacy or legacy == DEFAULT_CONFIG:
+        return None
+    migrated = _clean_legacy_example(legacy)
+    if "setup_completed" not in migrated:
+        migrated["setup_completed"] = _setup_is_complete(migrated)
+    _write_config_file(CONFIG_FILE, migrated)
+    # Replace any old tracked/local config contents with the safe defaults so API
+    # credentials do not remain in the file now named config.json.
+    CONFIG_TEMPLATE_FILE.write_text(json.dumps(DEFAULT_CONFIG, indent=4) + "\n", encoding="utf-8")
+    return migrated
+
+
+def save_config(data: dict) -> None:
+    """Save user settings to the private runtime file with owner-only permissions."""
+    _write_config_file(CONFIG_FILE, data)
+
+
+def load_config() -> dict:
+    base = _base_config()
+    data = _read_json_object(CONFIG_FILE)
+    if data is None:
+        data = _migrate_legacy_config() or {}
+    config = copy.deepcopy(base)
+    config.update(data)
+    # Preserve the previous cover-image preference for existing config files.
+    if "description_fields" not in data and "include_cover_in_description" in data:
+        include_cover = bool(data["include_cover_in_description"])
+        for kind in ("music", "book"):
+            config["description_fields"][kind]["cover"] = include_cover
+    # Old settings files did not track wizard completion. Do not force an already
+    # configured installation through setup again.
+    if "setup_completed" not in data:
+        config["setup_completed"] = _setup_is_complete(config)
+    return config
 
 config = load_config()
 

@@ -68,6 +68,39 @@ def tmdb_external_ids(info: TmdbInfo) -> None:
     info.imdb_id = int(imdb[2:]) if imdb[:2] == "tt" and imdb[2:].isdigit() else 0
     info.tvdb_id = int(data.get("tvdb_id") or 0)
 
+def tmdb_details(info: TmdbInfo) -> None:
+    """Fetch the detail fields used by the description customizer."""
+    data = tmdb_get(f"/{info.kind}/{info.id}", {})
+    runtime = data.get("runtime")
+    if not runtime:
+        runtimes = data.get("episode_run_time") or []
+        runtime = runtimes[0] if runtimes else None
+    try:
+        minutes = int(runtime) if runtime else 0
+    except (TypeError, ValueError):
+        minutes = 0
+    runtime_label = f"{minutes // 60}h {minutes % 60}m" if minutes >= 60 else f"{minutes}m" if minutes else ""
+    countries = data.get("production_countries") or []
+    if info.kind == "tv":
+        countries = data.get("origin_country") or countries
+    if countries and isinstance(countries[0], dict):
+        countries = [country.get("name") or country.get("iso_3166_1") for country in countries]
+    info.extra = {
+        "tagline": (data.get("tagline") or "").strip(),
+        "genres": [genre.get("name") for genre in data.get("genres") or [] if genre.get("name")],
+        "runtime_label": runtime_label,
+        "release_date": data.get("release_date") or data.get("first_air_date") or "",
+        "status": data.get("status") or "",
+        "original_language": data.get("original_language") or "",
+        "countries": [str(country) for country in countries if country],
+        "networks": [network.get("name") for network in data.get("networks") or [] if network.get("name")],
+        "creators": [creator.get("name") for creator in data.get("created_by") or [] if creator.get("name")],
+        "number_of_seasons": data.get("number_of_seasons"),
+        "number_of_episodes": data.get("number_of_episodes"),
+        "homepage": data.get("homepage") or "",
+        "poster_url": f"https://image.tmdb.org/t/p/w500{data['poster_path']}" if data.get("poster_path") else "",
+    }
+
 def lookup_tmdb(release: str, tv_hint: bool = False) -> TmdbInfo | None:
     if not TMDB_API_KEY.strip():
         print("TMDB_API_KEY is empty - skipping description lookup.")
@@ -89,6 +122,10 @@ def lookup_tmdb(release: str, tv_hint: bool = False) -> TmdbInfo | None:
         tmdb_external_ids(info)
     except (requests.RequestException, ValueError) as e:
         print(f"Could not fetch IMDb/TVDB ids: {short_msg(e)}")
+    try:
+        tmdb_details(info)
+    except (requests.RequestException, ValueError) as e:
+        print(f"Could not fetch additional TMDB details: {short_msg(e)}")
     if not info.overview:
         print("TMDB has no description for this title.")
     return info
@@ -104,6 +141,10 @@ def tmdb_by_id(kind: str, tmdb_id: int) -> TmdbInfo:
     )
     try:
         tmdb_external_ids(info)
+    except (requests.RequestException, ValueError):
+        pass
+    try:
+        tmdb_details(info)
     except (requests.RequestException, ValueError):
         pass
     return info

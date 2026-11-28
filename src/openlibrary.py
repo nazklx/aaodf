@@ -109,7 +109,11 @@ def to_meta(kind: str, doc: dict, work: dict | None) -> MediaMeta:
     lines += ["", f"Open Library: {url}"]
 
     extra = {"isbn": isbn13, "subjects": subjects, "cover_url": cover_url(doc) or "",
-             "edition_count": doc.get("edition_count") or 0}
+             "edition_count": doc.get("edition_count") or 0,
+             "publishers": list(dict.fromkeys(str(p) for p in (doc.get("publisher") or [])[:3])),
+             "pages": doc.get("number_of_pages_median") or "",
+             "languages": [str(language).rsplit("/", 1)[-1] for language in (doc.get("language") or [])[:3]],
+             "description": description}
     return MediaMeta(kind=kind, source="openlibrary", id=key.rsplit("/", 1)[-1], title=title,
                      creators=authors, year=year, overview="\n".join(lines), url=url, extra=extra)
 

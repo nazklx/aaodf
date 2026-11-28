@@ -13,6 +13,7 @@ from .core import find_videos, episode_videos, episode_info, extract_frames, hum
 from .media import (KIND_LABELS, MEDIA_EXTS, build_nfo, detect_kind,
                     lookup_media, media_sources, media_tags, meta_description, normalize_hint)
 from .dupes import check_item, describe_local
+from .descriptions import video_description
 from .models import Job
 from .tmdb import lookup_tmdb
 from .tracker import (build_torrent, host_screenshots, print_description_block,
@@ -120,7 +121,7 @@ def process_target(target: Path, media_type: str | None = None) -> bool:
     print_torrent_details(job)
 
     job.info = lookup_tmdb(job.release, tv_hint=job.tv_hint)
-    update_description(job, overview=job.info.overview if job.info else "")
+    update_description(job, overview=video_description(job.info, job.release))
     print_description_block(job)
     print("Generating nfo")
     xml = subprocess.run(["mediainfo", "--Output=XML", str(first)],

@@ -24,6 +24,7 @@ from .parsers import parse_tags, mediainfo_tags, tv_numbers, build_name, pick_ty
 from .tmdb import tmdb_by_id, parse_release
 from .core import short_msg, human_size, pause
 from .media import KIND_LABELS, SOURCE_LABELS, SOURCE_OF_KIND, build_media_name, media_tags
+from .descriptions import screenshots_section
 
 try:
     import termios, tty
@@ -74,7 +75,8 @@ def is_video(kind: str) -> bool:
     return kind == "video"
 
 def compose_description(overview: str, links: list[str]) -> str:
-    return "\n\n".join(p for p in (overview, "\n".join(links)) if p)
+    screenshot_block = screenshots_section(links)
+    return "\n\n".join(p for p in (overview, screenshot_block) if p)
 
 def update_description(job: Job, *, overview: str | None = None, links: list[str] | None = None) -> None:
     new_overview = job.overview if overview is None else overview
@@ -636,7 +638,7 @@ def search_tracker(title: str, cancel: threading.Event | None = None) -> list[di
         raise RuntimeError("TRACKER_API_TOKEN is empty; tracker duplicate search cannot run.")
     endpoint = _tracker_search_url()
     if not endpoint.startswith(("http://", "https://")):
-        raise RuntimeError("Set upload_endpoint or tracker_search_endpoint in config.json before scanning.")
+        raise RuntimeError("Configure upload_endpoint or tracker_search_endpoint in Settings before scanning.")
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     matches: list[dict] = []
     page = 1

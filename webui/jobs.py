@@ -19,7 +19,7 @@ import uuid
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-from src.config import MEDIA_TYPES
+from src.config import MEDIA_TYPES, load_config
 from src.core import find_videos, episode_videos, episode_info
 from src.media import detect_kind, media_sources, normalize_hint
 
@@ -439,12 +439,7 @@ class JobManager:
             pass
 
     def _config_for(self, job: Job) -> Path:
-        from src.config import DEFAULT_CONFIG, CONFIG_FILE
-        cfg = dict(DEFAULT_CONFIG)
-        try:
-            cfg.update(json.loads(Path(ROOT / "config.json").read_text(encoding="utf-8")))
-        except Exception:
-            pass
+        cfg = load_config()
         for k in JOB_OPTION_KEYS:
             if k in job.options:
                 cfg[k] = bool(job.options[k])

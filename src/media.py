@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .config import config
 from .core import VIDEO_EXTS, find_videos, episode_videos, human_size
+from .descriptions import media_description
 from .models import Job, MediaMeta
 from .openlibrary import clean_isbn
 
@@ -284,11 +285,8 @@ def lookup_media(job: Job) -> MediaMeta | None:
     return lookup_book(job.media_kind, candidates, find_isbn(tags.get("isbn"), job.release))
 
 def meta_description(meta: MediaMeta) -> str:
-    """Tracker description text for a match: cover on top (optional), then the details + source link."""
-    cover = meta.extra.get("cover_url")
-    if cover and config.get("include_cover_in_description", True):
-        return f"[img]{cover}[/img]\n\n{meta.overview}"
-    return meta.overview
+    """Build the selected MusicBrainz / Open Library details for the tracker description."""
+    return media_description(meta)
 
 # ---------------------------------------------------------------- names and NFO
 

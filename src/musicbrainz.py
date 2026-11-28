@@ -125,7 +125,10 @@ def to_meta(release: dict) -> MediaMeta:
     lines += ["", f"MusicBrainz: {url}"]
 
     extra = {"track_count": track_count, "formats": formats, "labels": labels, "genres": genres,
-             "release_group_id": group.get("id") or "", "cover_url": cover_url(release) or ""}
+             "release_group_id": group.get("id") or "", "cover_url": cover_url(release) or "",
+             "country": release.get("country") or "", "barcode": release.get("barcode") or "",
+             "status": release.get("status") or "", "primary_type": group.get("primary-type") or "",
+             "tracklist": tracklist[:MAX_TRACKLIST_LINES]}
     return MediaMeta(kind="music", source="musicbrainz", id=mbid, title=title, creators=creators,
                      year=year, overview="\n".join(lines), url=url, extra=extra)
 
