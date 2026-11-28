@@ -40,3 +40,4 @@ cd aaodf
 - Add description builder
 - Add support for non-seedbox uploading (send tracker torrent to output folder/open, drag/drop, etc.)
 - Add support for combining releases
+- Fix webdl v bluray v 264/265
