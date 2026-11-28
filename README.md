@@ -1,4 +1,4 @@
-This is made for hosting on your seedbox/server that's already seeding torrents from other trackers, upload them as new torrents to (a tracker), and start cross-seeding.
+This is made for hosting on your seedbox/server that's already seeding torrents from other trackers, upload them as new torrents to [a tracker], and start cross-seeding.
 
 #### Features:
 - WebUI
@@ -9,9 +9,9 @@ This is made for hosting on your seedbox/server that's already seeding torrents 
 - Generate .torrent
 - Duplicate scanning
 - Automatically send tracker's .torrent to download client
-- Music/TV support (TMDB api)
-- Audiobook/ebook support (openlibrary api) *WIP
-- Music support (musicbrainz api) *WIP
+- Music/TV support (TMDB API)
+- Audiobook/ebook support (OpenLibrary API) WIP
+- Music support (MusicBrainz API) WIP
 
 
 #### Notes:
@@ -26,7 +26,7 @@ This is made for hosting on your seedbox/server that's already seeding torrents 
 ```
 3. Open the link with `?token=` it prints out in your browser
 4. Input api keys in setup wizard
-5. Double check settings tab for customizations
+5. Look over settings tab for extra customization
 6. Have fun!
 
 #### Roadmap
