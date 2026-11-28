@@ -67,13 +67,13 @@ def video_description(info: TmdbInfo | None, release: str = "") -> str:
 
     parts = []
     if heading:
-        parts.append(f"[b]{heading}[/b]")
+        parts.append(f"[b][center][size=25][color=#2be598]{heading}[/color][/size][/center][/b]" + "\n")
     if fields["tagline"]:
         parts.append(_text(extra.get("tagline")))
     if fields["poster"]:
         parts.append(_image(extra.get("poster_url")))
     if fields["overview"] and info:
-        parts.append(_section("Synopsis", info.overview))
+        parts.append(_section("Synopsis", info.overview) + "\n")
 
     details = [
         _detail("Genres", _list(extra.get("genres"))) if fields["genres"] else "",
@@ -99,9 +99,9 @@ def video_description(info: TmdbInfo | None, release: str = "") -> str:
         ]
         link_lines = [line for line in link_lines if line]
         if link_lines:
-            parts.append("[b]More information[/b]\n" + "\n".join(link_lines))
+            parts.append("\n[b]More information[/b]\n" + "\n\n".join(link_lines))
 
-    return "\n\n".join(part for part in parts if part)
+    return "\n".join(part for part in parts if part)
 
 
 def media_description(meta: MediaMeta) -> str:
