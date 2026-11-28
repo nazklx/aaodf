@@ -20,18 +20,17 @@ This is made for hosting on your seedbox/server that's already seeding torrents 
 
 #### First time startup
 1. Download the whole repo
-2. Copy config_example.json and rename to config.json
-2. Populate announce_url, tmdb_api_key, tracker_api_token, upload_endpoint, and info for your download client.
-4. Run
+2. Run
 ```
 ./run_web.sh [--host 127.0.0.1] [--port 8765] [--root /] [--jobs 1]
 ```
-5. Open the link with `?token=` it prints out in your browser
-5. Have fun!
+3. Open the link with `?token=` it prints out in your browser
+4. Input api keys in setup wizard
+5. Double check settings tab for customizations
+6. Have fun!
 
 #### Roadmap
-- Make better descriptions
 - Better release group detection
-- Support for movie packs
-- Manual information input when automatic searches fail
+- Proper support for movie packs
 - Add Windows launcher
+- Add description builder
