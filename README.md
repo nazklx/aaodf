@@ -19,8 +19,12 @@ This is made for hosting on your seedbox/server that's already seeding torrents 
 - Running as the same user as qbittorrent may help with permissions. You can also create a new user that's in the same group as qbittorrent as well. Most settings can be changed in webui, best practice to set your default settings here.
 
 #### First time startup
-1. Download the whole repo
-2. Run
+1. Download the codebase:
+```
+git clone https://github.com/nazklx/aaodf.git
+cd aaodf
+```
+2. Make sure file is executable and run:
 ```
 ./run_web.sh [--host 127.0.0.1] [--port 8765] [--root /] [--jobs 1]
 ```
