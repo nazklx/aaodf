@@ -41,3 +41,4 @@ cd aaodf
 - Add support for non-seedbox uploading (send tracker torrent to output folder/open, drag/drop, etc.)
 - Add support for combining releases
 - Fix webdl v bluray v 264/265
+- [Errno 2] No such file or directory: '/qb/aaodf/output/.webui/state.tmp' -> '/qb/aaodf/output/.webui/state.json'
