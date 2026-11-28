@@ -24,8 +24,8 @@ This is made for hosting on your seedbox/server that's already seeding torrents 
 ```
 ./run_web.sh [--host 127.0.0.1] [--port 8765] [--root /] [--jobs 1]
 ```
-3. Open the link with `?token=` it prints out in your browser
-4. Input api keys in setup wizard
+3. Open the link that prints out with `?token=` in your browser
+4. Proceed through setup wizard
 5. Look over settings tab for extra customization
 6. Have fun!
 
