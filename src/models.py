@@ -72,6 +72,9 @@ class Plan:
     missing: list[str]
     edited: set[str] = field(default_factory=set)
     media_kind: str = "video"
+    # Problems found while building the plan (no metadata match, mismatching TV / movie, ...). They no
+    # longer cancel the upload: the plan is shown for manual editing and automatic uploads wait for review.
+    warnings: list[str] = field(default_factory=list)
 
 class UploadError(Exception):
     pass

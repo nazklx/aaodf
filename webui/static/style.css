@@ -121,7 +121,12 @@ pre.log { background: #0f1217; color: #cfd6e4; padding: 10px; border-radius: 8px
 .setup-error { min-height: 1.5em; margin: 12px 0 0; color: var(--bad); }
 .setup-actions { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
 .setup-actions .grow { flex: 1; }
-.setup-launcher { display: flex; justify-content: flex-end; margin: 0 0 12px; }
+.setup-launcher { display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+.setup-launcher .io-secrets, .setup-io .io-secrets { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.setup-io { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.idpick { display: flex; gap: 6px; min-width: 0; }
+.idpick select { flex: 1 1 auto; min-width: 0; }
+.editform .idpick .idbox { flex: 0 0 82px; width: 82px; }
 @media (max-width: 600px) {
   #setup-wizard { padding: 8px; }
   .setup-dialog { max-height: calc(100vh - 16px); padding: 16px; }

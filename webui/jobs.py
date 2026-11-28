@@ -207,6 +207,10 @@ class JobManager:
         self.cancelled: set[str] = set()
         self.declined: set[str] = set()
         self.max_concurrent = max_concurrent
+        self._save_lock = threading.Lock()   # serializes state.json writes (see _save)
+        self._save_seq = 0                   # snapshot counter, taken under self.lock
+        self._saved_seq = 0                  # newest snapshot that reached disk
+        self._save_warned = 0.0
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         (STATE_DIR / "logs").mkdir(exist_ok=True)
         self._load()
@@ -216,14 +220,44 @@ class JobManager:
         return STATE_DIR / "state.json"
 
     def _save(self) -> None:
+        """Persist the queue. Never raises: losing a state write must not fail or cancel a job.
+
+        _save() is called from many threads (one per running job plus the web server). They used
+        to share a single "state.tmp", so one thread's rename could move the file out from under
+        another's ("No such file or directory: state.tmp -> state.json"). Now each write goes to
+        its own temp file, writes are serialized, and an older snapshot never overwrites a newer one.
+        """
         with self.lock:
-            data = {
+            self._save_seq += 1
+            seq = self._save_seq
+            payload = json.dumps({
                 "max_concurrent": self.max_concurrent,
                 "jobs": [asdict(self.jobs[i]) for i in self.order if i in self.jobs],
-            }
-        tmp = self._state_file().with_suffix(".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        tmp.replace(self._state_file())
+            })
+        with self._save_lock:
+            if seq < self._saved_seq:
+                return                      # a newer snapshot has already been written
+            final = self._state_file()
+            tmp = final.with_name(f"{final.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
+            last_error: Exception | None = None
+            for _ in range(3):
+                try:
+                    STATE_DIR.mkdir(parents=True, exist_ok=True)   # in case output/ was cleaned meanwhile
+                    tmp.write_text(payload, encoding="utf-8")
+                    os.replace(tmp, final)
+                    self._saved_seq = seq
+                    return
+                except OSError as e:
+                    last_error = e
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    time.sleep(0.05)
+            now = time.time()
+            if now - self._save_warned > 60:    # don't spam the console
+                self._save_warned = now
+                print(f"Warning: could not save job state: {last_error}", file=sys.stderr)
 
     def _load(self) -> None:
         try:
@@ -433,6 +467,7 @@ class JobManager:
         if len(buf) > MAX_LOG_LINES:
             del buf[: len(buf) - MAX_LOG_LINES]
         try:
+            (STATE_DIR / "logs").mkdir(parents=True, exist_ok=True)
             with open(STATE_DIR / "logs" / f"{jid}.log", "a", encoding="utf-8") as f:
                 f.write(line + "\n")
         except OSError:
@@ -464,6 +499,7 @@ class JobManager:
         # Without auto-upload the CLI shows its confirm prompt, which the UI answers.
         cfg["confirm_before_upload"] = not job.options.get("auto_upload", False)
         path = STATE_DIR / f"cfg-{job.id}.json"
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(cfg, f)

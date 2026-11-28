@@ -45,6 +45,7 @@ _VIDEO_RE = re.compile(
     _L + r"(H[ ._-]?26[45]|x26[45]|HEVC|AVC|AV1|VC[ ._-]?1|MPEG[ ._-]?2|VP9|XviD|DivX)" + _R,
     re.I,
 )
+_ENCODER_RE = re.compile(_L + r"(x26[45])" + _R, re.I)
 _VIDEO_CANON = {
     "h265": "H.265", "h264": "H.264", "x265": "x265", "x264": "x264",
     "hevc": "HEVC", "avc": "AVC", "av1": "AV1", "vc1": "VC-1",
@@ -178,6 +179,10 @@ def parse_tags(*names: str) -> dict:
             tags["audio"] = _format_audio(m)
         if tags["video"] is None and (m := _VIDEO_RE.search(tail)):
             tags["video"] = _VIDEO_CANON[re.sub(r"[ ._-]", "", m.group(1)).lower()]
+        if tags["video"] is None and (m := _ENCODER_RE.search(text)):
+            # "Movie.2020.x264.1080p.BluRay-GRP": the encoder tag sits before the resolution/source,
+            # outside `tail`, but it is still the strongest hint that this is an x264/x265 encode.
+            tags["video"] = m.group(1).lower()
         if tags["hdr"] is None:
             tags["hdr"] = parse_hdr(tail)
         if tags["group"] is None and (m := _GROUP_RE.search(raw.strip())):

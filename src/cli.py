@@ -114,7 +114,7 @@ def process_target(target: Path, media_type: str | None = None) -> bool:
     extract_frames(job.sources, job.name, job.out_dir)
     pause("Delete unwanted images, remaining images will be uploaded. Press ENTER to continue...\n")
     if not host_screenshots(job):
-        return False
+        print("Screenshot hosting failed - continuing without them; the description can be edited before upload.")
     if torrent_thread.is_alive():
         torrent_thread.join()
 
@@ -124,8 +124,12 @@ def process_target(target: Path, media_type: str | None = None) -> bool:
     update_description(job, overview=video_description(job.info, job.release))
     print_description_block(job)
     print("Generating nfo")
-    xml = subprocess.run(["mediainfo", "--Output=XML", str(first)],
-                         capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout
+    try:
+        xml = subprocess.run(["mediainfo", "--Output=XML", str(first)],
+                             capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout
+    except (subprocess.SubprocessError, OSError) as exc:
+        print(f"Could not generate the nfo with mediainfo ({exc}) - continuing with an empty nfo.")
+        xml = ""
     job.nfo_path.write_text(xml, encoding="utf-8")
     print()
     return upload_release(job, read_mediainfo(first), extract_frames_func=extract_frames)

@@ -76,7 +76,7 @@ def is_video(kind: str) -> bool:
 
 def compose_description(overview: str, links: list[str]) -> str:
     screenshot_block = screenshots_section(links)
-    return "\n\n".join(p for p in (overview, screenshot_block) if p)
+    return "\n\n".join(p for p in (overview, screenshot_block, "[center][size=12]Uploaded using [url=https://github.com/nazklx/aaodf]Breakadawn's Uploader Tool[/url][/size][/center]") if p)
 
 def update_description(job: Job, *, overview: str | None = None, links: list[str] | None = None) -> None:
     new_overview = job.overview if overview is None else overview
@@ -97,10 +97,21 @@ def update_description(job: Job, *, overview: str | None = None, links: list[str
     job.description, job.overview, job.links = desc, new_overview, new_links
 
 def get_category_id(is_tv: bool, multi: bool, tags: dict) -> int:
+    """Pick the tracker category.
+
+    Order matters. An explicit "x264" / "x265" in the release name means the release is an
+    encode, so it goes to the x264 / x265 category even when the name also says BluRay or WEB
+    ("BluRay x264" -> x264). Without that tag, the source decides: BluRay -> BluRay, WEB-DL /
+    WEBRip -> WEB. Plain "H.264" / "H.265" / "HEVC" only decide the category when no source
+    is known, because mediainfo reports them for every WEB-DL and BluRay and they don't say
+    which one it is.
+    """
     resolution = tags.get("resolution") or ""
     source = tags.get("source") or ""
     video = tags.get("video") or ""
     remux = tags.get("remux", False)
+    x264, x265 = video == "x264", video == "x265"
+    h264, h265 = video in ("H.264", "AVC"), video in ("H.265", "HEVC")
 
     if is_tv:
         if multi or tags.get("is_pack", False):
@@ -109,18 +120,22 @@ def get_category_id(is_tv: bool, multi: bool, tags: dict) -> int:
             return 22
         if resolution in ("480p", "480i", "576p", "576i"):
             return 21
+        if x264:
+            return 30
+        if x265:
+            return 31
         if source in ("BluRay", "BDRip", "BRRip"):
             return 23
         if source in ("DVD", "DVDRip"):
             return 25
-        if video in ("H.264", "x264", "AVC"):
-            return 30
-        if video in ("H.265", "x265", "HEVC"):
-            return 31
         if video in ("XviD", "DivX"):
             return 32
         if source in ("WEB-DL", "WEBRip", "WEB"):
             return 59
+        if h264:
+            return 30
+        if h265:
+            return 31
         return 30
     else:
         if multi or tags.get("is_pack", False):
@@ -131,18 +146,22 @@ def get_category_id(is_tv: bool, multi: bool, tags: dict) -> int:
             return 9
         if remux or source in ("BluRay-Full", "Full Disc"):
             return 12
+        if x264:
+            return 18
+        if x265:
+            return 19
         if source in ("BluRay", "BDRip", "BRRip"):
             return 11
         if source == "DVD":
             return 14
-        if video in ("H.264", "x264", "AVC"):
-            return 18
-        if video in ("H.265", "x265", "HEVC"):
-            return 19
         if video in ("XviD", "DivX"):
             return 20
         if source in ("WEB-DL", "WEBRip", "WEB"):
             return 58
+        if h264:
+            return 18
+        if h265:
+            return 19
         return 18
 
 def _config_int(key: str, lo: int, hi: int) -> int:

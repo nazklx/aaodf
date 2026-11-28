@@ -838,41 +838,38 @@ function confirmControls(j) {
   const whole = (key, label, blankZero) => h("div", { class: "f" }, h("label", {}, label),
     h("input", { type: "number", min: 0, step: 1, value: blankZero && !d[key] ? "" : String(d[key] ?? ""),
       oninput: (e) => { d[key] = e.target.value === "" ? 0 : Number(e.target.value); } }));
+  // Known ids come from a list, but any id can be typed in: the select and the number box edit the same value.
   const pick = (key, label, options) => {
-    const opts = options.some(([id]) => id === d[key]) ? options : [...options, [d[key], "custom"]];
-    const sel = h("select", { onchange: (e) => { d[key] = Number(e.target.value); } },
-      opts.map(([id, name]) => h("option", { value: String(id) }, `${name} (id ${id})`)));
-    sel.value = String(d[key]);
-    return h("div", { class: "f" }, h("label", {}, label), sel);
+    const known = (v) => options.some(([id]) => id === v);
+    const sel = h("select", { onchange: (e) => { if (e.target.value === "") return; d[key] = Number(e.target.value); num.value = String(d[key]); } },
+      [...options.map(([id, name]) => h("option", { value: String(id) }, `${name} (id ${id})`)), h("option", { value: "" }, "Other id…")]);
+    const num = h("input", { type: "number", min: 0, step: 1, class: "idbox", title: `${label} id (type any id)`, value: String(d[key] ?? ""),
+      oninput: (e) => { d[key] = e.target.value === "" ? 0 : Number(e.target.value); sel.value = known(d[key]) ? String(d[key]) : ""; } });
+    sel.value = known(d[key]) ? String(d[key]) : "";
+    return h("div", { class: "f" }, h("label", {}, label), h("div", { class: "idpick" }, sel, num));
   };
   const flag = (key, label) => h("label", { class: "chk" },
     h("input", { type: "checkbox", checked: !!d[key], onchange: (e) => { d[key] = e.target.checked ? 1 : 0; } }), label);
 
-  // Music, audiobooks and books: tracker ids come from the config (no category / type lists), no
-  // resolution / TMDB ids, and the MusicBrainz / Open Library link is editable.
+  // Every field is shown whatever the media type (video, music, audiobook, book): ids that do not
+  // apply stay at 0 and are simply not sent. Only the source link is specific to music / books.
   const media = !!pf.media_kind && pf.media_kind !== "video";
   const description = h("div", { class: "f wide" }, h("label", {}, "Description"),
     h("textarea", { rows: 8, value: d.description ?? "", oninput: (e) => { d.description = e.target.value; } }));
-  const form = media ? h("div", { class: "editform" },
-    text("name", "Name", "wide"),
-    whole("category_id", "Category id"), whole("type_id", "Type id"),
-    text("source_url", "Source link (MusicBrainz / Open Library)", "wide"),
-    h("div", { class: "wide row" }, flag("anonymous", "Anonymous"), flag("personal_release", "Personal release")),
-    h("div", { class: "wide" }, promoControls(d)),
-    description) : h("div", { class: "editform" },
+  const form = h("div", { class: "editform" },
     text("name", "Name", "wide"),
     pick("category_id", "Category", ch.categories || []), pick("type_id", "Type", ch.types || []), pick("resolution_id", "Resolution", ch.resolutions || []),
     whole("tmdb", "TMDB id"), whole("imdb", "IMDb id (blank = none)", true), whole("tvdb", "TVDB id (blank = none)", true),
-    "season_number" in d && whole("season_number", "Season"), "episode_number" in d && whole("episode_number", "Episode"),
+    whole("season_number", "Season (0 = not sent)"), whole("episode_number", "Episode (0 = whole season)"),
+    "source_url" in d && text("source_url", "Source link (MusicBrainz / Open Library)", "wide"),
     h("div", { class: "wide row" }, flag("anonymous", "Anonymous"), flag("personal_release", "Personal release"), flag("stream", "Stream optimised"), flag("sd", "SD")),
     h("div", { class: "wide" }, promoControls(d)),
     description);
 
   const upload = guard(async () => {
     checkPromo(d);
-    if (media && (!(d.category_id >= 1) || !(d.type_id >= 1))) {
-      throw new Error("Enter a category id and a type id (or set them in Settings → Music, audiobooks and books)");
-    }
+    if (!(d.category_id >= 1)) throw new Error("Enter a category id");
+    if (!media && !(d.tmdb >= 1)) throw new Error("Enter the TMDB id (there was no automatic match)");
     for (const [k, label] of Object.entries(WHOLE_FIELDS)) {
       if (k in d && !Number.isInteger(d[k])) throw new Error(`${label} must be a whole number`);
     }
@@ -1047,7 +1044,7 @@ const settingsLoad = guard(async () => {
     h("p", { class: "muted small" }, "Music is matched on MusicBrainz and audiobooks / books on Open Library. The link of the match (MusicBrainz release or Open Library work) is put in the tracker description and can also be sent as its own upload field. Tracker ids are specific to your tracker: until the category and type ids are set (here, or in the pre-upload form) these uploads are blocked."),
     select("media_type", "Default media type", MEDIA_TYPES, "Auto-detect uses the file types (an .m4b or a folder named ‘audiobook’ / ‘unabridged’ is an audiobook; other audio is music). Can be overridden per job."),
     bool("musicbrainz_enabled", "Look up music on MusicBrainz"), bool("openlibrary_enabled", "Look up audiobooks and books on Open Library"),
-    bool("require_metadata_match", "Skip the upload when there is no match (nothing to link to)"),
+    bool("require_metadata_match", "Require a source link: with no match the upload waits until you enter one in the upload form"),
     h("h2", {}, "Generated description"),
     h("p", { class: "muted small" }, "Choose which available provider details appear in new torrent descriptions. Recommended fields are enabled by default; missing API fields are skipped automatically."),
     h("div", { class: "description-customizer" },

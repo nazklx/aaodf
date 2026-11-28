@@ -379,8 +379,7 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
                 cleaned[kind][field] = value
         return cleaned
 
-    @app.get("/api/config")
-    def config_get():
+    def config_payload() -> dict:
         cfg = read_cfg()
         out = {k: cfg.get(k) for k in (BOOL_KEYS + STR_KEYS + NUM_KEYS + PROMO_KEYS + URL_KEYS
                                        + LINK_FIELD_KEYS + tuple(ENUM_KEYS) + tuple(FLOAT_KEYS))}
@@ -392,20 +391,22 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
         else:
             out["download_client"] = None
         out["secrets"] = {k: has_configured_secret(cfg.get(k)) for k in SENSITIVE}
-        return jsonify(out)
+        return out
 
-    @app.put("/api/config")
-    def config_put():
-        body = request.get_json() or {}
-        cfg = read_cfg()
+    @app.get("/api/config")
+    def config_get():
+        return jsonify(config_payload())
+
+    def apply_settings(cfg: dict, body: dict) -> list[str]:
+        """Validate `body` (the shape the settings form and the export file share) and merge it into
+        `cfg`. Raises ValueError with a user-facing message; returns the keys that were applied."""
+        applied = [k for k in body if k in BOOL_KEYS + STR_KEYS + NUM_KEYS + PROMO_KEYS + URL_KEYS + LINK_FIELD_KEYS
+                   + tuple(ENUM_KEYS) + tuple(FLOAT_KEYS) + ("description_fields", "download_client", "secrets")]
         for k in BOOL_KEYS:
             if k in body:
                 cfg[k] = bool(body[k])
         if "description_fields" in body:
-            try:
-                cfg["description_fields"] = clean_description_fields(body["description_fields"])
-            except ValueError as exc:
-                abort(400, str(exc))
+            cfg["description_fields"] = clean_description_fields(body["description_fields"])
         for k in STR_KEYS:
             if k in body:
                 cfg[k] = str(body[k]).strip()
@@ -416,48 +417,54 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
             "tracker_search_rate_limit": (1, 600),
             "media_resolution_id": (0, 99999999),
             "metadata_timeout_seconds": (1, 300),
+            "free": (0, 100),
+            "free_days": (0, 3650),
+            "doubleup_days": (0, 3650),
         }
+        for k in ("doubleup", "featured"):
+            if k in body:
+                cfg[k] = bool(body[k])
         for k, (minimum, maximum) in limits.items():
             if k in body:
                 value = body[k]
                 if isinstance(value, bool):
-                    abort(400, f"{k} must be an integer")
+                    raise ValueError(f"{k} must be an integer")
                 try:
                     value = int(value)
                 except (TypeError, ValueError, OverflowError):
-                    abort(400, f"{k} must be an integer")
+                    raise ValueError(f"{k} must be an integer")
                 if not minimum <= value <= maximum:
-                    abort(400, f"{k} must be between {minimum} and {maximum}")
+                    raise ValueError(f"{k} must be between {minimum} and {maximum}")
                 cfg[k] = value
         for k, (minimum, maximum) in FLOAT_KEYS.items():
             if k in body:
                 value = body[k]
                 if isinstance(value, bool):
-                    abort(400, f"{k} must be a number")
+                    raise ValueError(f"{k} must be a number")
                 try:
                     value = float(value)
                 except (TypeError, ValueError, OverflowError):
-                    abort(400, f"{k} must be a number")
+                    raise ValueError(f"{k} must be a number")
                 if not minimum <= value <= maximum:   # also rejects NaN
-                    abort(400, f"{k} must be between {minimum:g} and {maximum:g}")
+                    raise ValueError(f"{k} must be between {minimum:g} and {maximum:g}")
                 cfg[k] = value
         for k, allowed in ENUM_KEYS.items():
             if k in body:
                 value = str(body[k]).strip().lower()
                 if value not in allowed:
-                    abort(400, f"{k} must be one of: {', '.join(allowed)}")
+                    raise ValueError(f"{k} must be one of: {', '.join(allowed)}")
                 cfg[k] = value
         for k in URL_KEYS:
             if k in body:
                 value = str(body[k]).strip().rstrip("/")
                 if not re.match(r"^https?://[^\s/]+(/\S*)?$", value):
-                    abort(400, f"{k} must be an http(s) URL")
+                    raise ValueError(f"{k} must be an http(s) URL")
                 cfg[k] = value
         for k in LINK_FIELD_KEYS:
             if k in body:
                 value = str(body[k]).strip()
                 if not _LINK_FIELD_RE.match(value):
-                    abort(400, f"{k} may only contain letters, digits and _ . - [ ] (max 64 characters)")
+                    raise ValueError(f"{k} may only contain letters, digits and _ . - [ ] (max 64 characters)")
                 cfg[k] = value
         if "download_client" in body:
             incoming = body["download_client"]
@@ -467,20 +474,86 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
                 kind = str(incoming.get("type", "")).strip().lower()
                 url = str(incoming.get("url", "")).strip()
                 if kind not in ("qbittorrent", "transmission") or not url:
-                    abort(400, "Download client needs a supported type and URL")
+                    raise ValueError("Download client needs a supported type and URL")
                 previous = cfg.get("download_client") if isinstance(cfg.get("download_client"), dict) else {}
                 client = {k: str(incoming.get(k, previous.get(k, ""))).strip() for k in ("type", "url", "username", "category", "tags", "save_path", "download_dir")}
                 password = incoming.get("password")
                 client["password"] = str(password) if isinstance(password, str) and password else str(previous.get("password", ""))
                 cfg["download_client"] = client
             else:
-                abort(400, "download_client must be an object or null")
+                raise ValueError("download_client must be an object or null")
+        incoming_secrets = body.get("secrets") or {}
+        if not isinstance(incoming_secrets, dict):
+            raise ValueError("secrets must be an object")
         for k in SENSITIVE:  # only overwritten when a new value is sent
-            v = body.get("secrets", {}).get(k)
+            v = incoming_secrets.get(k)
             if isinstance(v, str) and v.strip():
                 cfg[k] = v.strip()
+        return applied
+
+    @app.put("/api/config")
+    def config_put():
+        body = request.get_json() or {}
+        cfg = read_cfg()
+        try:
+            apply_settings(cfg, body)
+        except ValueError as exc:
+            abort(400, str(exc))
         save_config(cfg)
         return config_get()
+
+    # ---------- settings import / export ----------
+    EXPORT_FORMAT = "aaodf-settings"
+
+    @app.get("/api/config/export")
+    def config_export():
+        """Everything the settings form can set, in the shape the importer (and PUT /api/config) accepts.
+        Secrets and the download client password are only included when asked for (?secrets=1)."""
+        cfg = read_cfg()
+        with_secrets = request.args.get("secrets") == "1"
+        out = {"format": EXPORT_FORMAT, "version": 1, "includes_secrets": with_secrets}
+        for k in (BOOL_KEYS + STR_KEYS + NUM_KEYS + PROMO_KEYS + URL_KEYS + LINK_FIELD_KEYS
+                  + tuple(ENUM_KEYS) + tuple(FLOAT_KEYS)):
+            out[k] = cfg.get(k)
+        out["description_fields"] = clean_description_fields(cfg.get("description_fields"))
+        client = cfg.get("download_client")
+        if isinstance(client, dict) and client:
+            out["download_client"] = {k: client.get(k, "") for k in ("type", "url", "username", "category", "tags", "save_path", "download_dir")}
+            if with_secrets:
+                out["download_client"]["password"] = client.get("password", "")
+        else:
+            out["download_client"] = None
+        if with_secrets:
+            out["secrets"] = {k: (cfg.get(k) if has_configured_secret(cfg.get(k)) else "") for k in SENSITIVE}
+        resp = jsonify(out)
+        resp.headers["Content-Disposition"] = 'attachment; filename="aaodf-settings.json"'
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/api/config/import")
+    def config_import():
+        """Merge an exported settings file into the saved settings. Nothing is saved unless the whole
+        file validates; fields missing from the file keep their current value."""
+        body = request.get_json()
+        if not isinstance(body, dict):
+            abort(400, "The file is not a settings export")
+        if body.get("format") != EXPORT_FORMAT:
+            abort(400, "This is not an AAODF settings export (format mismatch)")
+        if body.get("version") != 1:
+            abort(400, "Unsupported settings export version")
+        body = {k: v for k, v in body.items() if k not in ("format", "version", "includes_secrets")}
+        if isinstance(body.get("download_client"), dict) and "password" not in body["download_client"]:
+            body["download_client"]["password"] = ""      # no password in the file: keep the saved one
+        cfg = read_cfg()
+        try:
+            applied = apply_settings(cfg, body)
+        except ValueError as exc:
+            abort(400, str(exc))
+        cfg["setup_completed"] = True       # importing a profile counts as having set the app up
+        save_config(cfg)
+        out = config_payload()
+        out["imported"] = applied
+        return jsonify(out)
 
     @app.get("/api/tools")
     def tools():

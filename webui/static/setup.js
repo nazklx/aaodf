@@ -24,8 +24,8 @@
     return el;
   };
 
-  async function request(method, body) {
-    const response = await fetch(configUrl, {
+  async function request(method, body, url = configUrl) {
+    const response = await fetch(url, {
       method,
       credentials: "same-origin",
       headers: body === undefined ? { Accept: "application/json" } : { "Content-Type": "application/json" },
@@ -57,6 +57,84 @@
         password_set: Boolean(client.password_set),
       },
     };
+  }
+
+  // ---- settings import / export (shared by the setup wizard and the Settings tab) ----
+  const exportUrl = "/aaodf-api/api/config/export";
+  const importUrl = "/aaodf-api/api/config/import";
+
+  function reportIo(message, bad) {
+    if (!host.hidden) {
+      errorMessage = bad ? message : "";
+      draw();
+      return;
+    }
+    if (typeof toast === "function") toast(message, bad);
+    else if (bad) window.alert(message);
+  }
+
+  async function exportSettings(withSecrets) {
+    const response = await fetch(`${exportUrl}?secrets=${withSecrets ? 1 : 0}`, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) {
+      let result = {};
+      try { result = await response.json(); } catch (_) { /* HTTP status below */ }
+      throw new Error(result.error || `Export failed (${response.status})`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = node("a");
+    link.href = url;
+    link.download = "aaodf-settings.json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function importSettings(file) {
+    if (!file) return;
+    if (file.size > 1024 * 1024) throw new Error("That file is too large to be a settings export.");
+    let data;
+    try { data = JSON.parse(await file.text()); }
+    catch (_) { throw new Error("That file is not valid JSON."); }
+    await request("POST", data, importUrl);
+    window.location.reload();
+  }
+
+  // Export / import buttons plus the "include secrets" choice. Returns a list of nodes.
+  function ioControls() {
+    const secrets = document.createElement("input");
+    secrets.type = "checkbox";
+    secrets.checked = true;
+    const secretsLabel = node("label", "io-secrets");
+    secretsLabel.title = "Leave this on to make a complete backup. Turn it off before sharing the file.";
+    secretsLabel.append(secrets, "Include API keys and passwords");
+
+    const exportButton = node("button", "btn", "Export settings");
+    exportButton.type = "button";
+    exportButton.title = "Download the saved settings as a JSON file";
+    exportButton.addEventListener("click", () => {
+      exportSettings(secrets.checked).catch((error) => reportIo(error.message || "Export failed.", true));
+    });
+
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.accept = ".json,application/json";
+    picker.hidden = true;
+    picker.addEventListener("change", () => {
+      const file = picker.files && picker.files[0];
+      picker.value = "";
+      importSettings(file).catch((error) => reportIo(error.message || "Import failed.", true));
+    });
+    const importButton = node("button", "btn", "Import settings");
+    importButton.type = "button";
+    importButton.title = "Load a settings file made with Export. Values in the file replace the saved ones.";
+    importButton.addEventListener("click", () => picker.click());
+
+    return [secretsLabel, exportButton, importButton, picker];
   }
 
   function closeWizard() {
@@ -274,6 +352,14 @@
     renderStep(content);
     dialog.append(content);
 
+    const transfer = node("div", "setup-io");
+    transfer.append(node("small", "", "Already have a settings file? Import it to skip setup. Export saves the settings stored on the server (not unsaved wizard entries)."));
+    const transferButtons = node("div", "setup-io");
+    transferButtons.style.cssText = "border:0;margin:0;padding:0";
+    transferButtons.append(...ioControls());
+    transfer.append(transferButtons);
+    dialog.append(transfer);
+
     const error = node("p", "setup-error", errorMessage);
     error.setAttribute("role", "alert");
     dialog.append(error);
@@ -335,7 +421,7 @@
     button.type = "button";
     button.dataset.setupLauncher = "true";
     button.addEventListener("click", () => window.launchAaodfSetupWizard());
-    row.append(button);
+    row.append(...ioControls(), button);
     const heading = panel.querySelector("h2");
     if (heading) heading.after(row);
     else panel.prepend(row);
