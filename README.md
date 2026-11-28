@@ -9,9 +9,9 @@ This is made for hosting on your seedbox/server that's already seeding torrents 
 - Generate .torrent
 - Duplicate scanning
 - Automatically send tracker's .torrent to download client
-- Music/TV support (TMDB api: Description, url)
-- Audiobook/ebook support (openlibrary api: covers, description, etc.) *WIP
-- Music support (musicbrainz api: covers, description, etc.) *WIP
+- Music/TV support (TMDB api)
+- Audiobook/ebook support (openlibrary api) *WIP
+- Music support (musicbrainz api) *WIP
 
 
 #### Notes:
