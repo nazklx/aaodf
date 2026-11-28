@@ -1,4 +1,4 @@
-This is made for hosting on your seedbox/server that's already seeding torrents from other trackers, upload them as new torrents to 0df, and start cross-seeding.
+This is made for hosting on your seedbox/server that's already seeding torrents from other trackers, upload them as new torrents to (a tracker), and start cross-seeding.
 
 #### Description:
 - WebUI
