@@ -57,7 +57,7 @@ const fmtTime = (t) => t ? new Date(t * 1000).toLocaleString([], { dateStyle: "s
 const enc = encodeURIComponent;
 
 const state = {
-  tab: "files", fs: null, hidden: false, filter: "", selected: new Map(),
+  tab: "files", fs: null, hidden: false, filter: "", selected: new Map(), sizes: new Map(), sizeGen: 0,
   jobs: [], maxConc: 1, openJob: null, config: null, lib: null, dupOpts: null,
   duplicates: { path: "", results: [], selected: new Set(), scanId: "", meta: null, polling: false },
 };
@@ -305,10 +305,41 @@ function buildFiles() {
 const goto = guard(async (path) => {
   const q = new URLSearchParams({ hidden: state.hidden ? "1" : "0" });
   if (path) q.set("path", path);
+  const previous = state.fs && state.fs.path;
   state.fs = await api("GET", "/api/fs?" + q);
+  if (state.fs.path === previous) state.sizes.clear();   // Refresh / Hidden toggle: measure the folders again
   files.path.value = state.fs.path;
   drawCrumbs(); drawList(); drawTray();
+  loadFolderSizes();
 });
+
+// Folder sizes are recursive, so they are asked for one folder at a time (two in flight) after the
+// listing is on screen; rows show "…" until theirs arrives. Cached per path until Refresh.
+let sizeRedraw = 0;
+function loadFolderSizes() {
+  const gen = ++state.sizeGen;
+  const queue = state.fs.entries.filter((e) => e.dir && !state.sizes.has(e.path)).map((e) => e.path);
+  const redraw = () => {
+    if (sizeRedraw) return;
+    sizeRedraw = setTimeout(() => { sizeRedraw = 0; if (gen === state.sizeGen) drawList(); }, 150);
+  };
+  const worker = async () => {
+    while (queue.length && gen === state.sizeGen) {
+      const p = queue.shift();
+      try { state.sizes.set(p, (await api("GET", "/api/fs/size?path=" + enc(p))).size); }
+      catch { state.sizes.set(p, null); }               // unreadable folder: shown as "–"
+      redraw();
+    }
+  };
+  worker(); worker();
+}
+
+const entrySize = (e) => {
+  if (!e.dir) return fmtSize(e.size);
+  if (!state.sizes.has(e.path)) return "…";
+  const n = state.sizes.get(e.path);
+  return n == null ? "–" : fmtSize(n);
+};
 
 function drawCrumbs() {
   const { path, root } = state.fs;
@@ -341,7 +372,7 @@ function drawList() {
         ? h("button", { class: "link dir", onclick: () => goto(e.path) }, "📁 " + e.name)
         : h("button", { class: "link", onclick: () => { toggleSel(e); drawList(); drawTray(); } }, (FILE_ICONS[e.kind] || "📄 ") + e.name),
         e.kind && h("span", { class: "tag" }, e.kind)),
-      h("td", { class: "num" }, fmtSize(e.size)), h("td", { class: "num" }, fmtTime(e.mtime))))),
+      h("td", { class: "num" }, entrySize(e)), h("td", { class: "num" }, fmtTime(e.mtime))))),
     ),
     !rows.length && h("div", { class: "empty" }, "Empty"),
     state.fs.truncated && h("div", { class: "muted small" }, "Showing the first 5000 entries only."));
@@ -382,7 +413,13 @@ async function queueSelected() {
 }
 
 /* ---------------- DUPLICATES tab ---------------- */
-const duplicatesUI = { root: h("div"), path: null, results: h("div"), summary: h("div"), scanBtn: null, cancelBtn: null };
+const duplicatesUI = { root: h("div"), path: null, results: h("div"), summary: h("div"), scanBtn: null, cancelBtn: null,
+  chipsBox: h("div", { class: "chips" }), actionsBox: h("div", { class: "row dup-actions" }), search: null, controls: null };
+// The filter box lives outside the re-rendered parts so it keeps focus while you type.
+duplicatesUI.search = h("input", { type: "text", class: "grow", placeholder: "Filter results by name…",
+  oninput: (e) => { state.duplicates.text = e.target.value; drawDuplicates(); } });
+duplicatesUI.controls = h("div", { class: "panel dup-controls", hidden: true },
+  duplicatesUI.chipsBox, h("div", { class: "row" }, duplicatesUI.search), duplicatesUI.actionsBox);
 const getDupOpts = () => (state.dupOpts = state.dupOpts || cfgDefaults());
 
 function buildDuplicates() {
@@ -392,18 +429,19 @@ function buildDuplicates() {
     oninput: (e) => { d.path = e.target.value; } });
   duplicatesUI.scanBtn = h("button", { class: "btn primary", onclick: guard(runDuplicateScan) }, "Scan tracker");
   duplicatesUI.cancelBtn = h("button", { class: "btn danger", hidden: true, onclick: guard(async () => { await api("POST", "/api/duplicates/scan/cancel", {}); }) }, "Cancel scan");
+  duplicatesUI.search.value = d.text || "";
   duplicatesUI.root.replaceChildren(
     h("div", { class: "panel" },
       h("h2", {}, "Find tracker duplicates"),
-      h("p", { class: "muted small" }, "Select a qBittorrent-style download directory. The scanner checks each immediate subfolder as one release and each top-level video, audio or ebook file individually; it does not descend into loose files or treat files inside folders separately. Media type is auto-detected unless a default is set in Settings."),
+      h("p", { class: "muted small" }, "Select a qBittorrent-style download directory. The scanner checks each immediate subfolder as one release and each top-level video, audio or ebook file individually; it does not descend into loose files or treat files inside folders separately. Media type is auto-detected unless a default is set in Settings. Every tracker result is compared with your item - title, season / episode / pack, resolution, source, codec, HDR, edition, ebook / audio format and file size - so another season, a different encode or a different format is not reported as a duplicate."),
       h("div", { class: "row" }, duplicatesUI.path,
         h("button", { class: "btn", onclick: guard(openDirectoryPicker) }, "Browse"),
         duplicatesUI.scanBtn, duplicatesUI.cancelBtn),
       h("div", { class: "muted small", style: "margin-top:8px" },
-        `Tracker searches are limited to ${limit} per minute (Settings → Tracker search rate limit), so big directories take a while; the scan keeps running if you switch tabs. A search error stops the scan, and items are only marked unmatched after a successful tracker response.`)),
+        `Tracker searches are limited to ${limit} per minute (Settings → Tracker search rate limit), so big directories take a while; the scan keeps running if you switch tabs. A search error stops the scan, and items are only marked unmatched after a successful tracker response. Results are cached during a scan, so many episodes of one show cost one search.`)),
     h("div", { class: "spacer" }),
     h("div", { class: "panel" }, h("h2", {}, "Options for jobs added from this scan"), optionsPanel(getDupOpts())),
-    h("div", { class: "spacer" }), duplicatesUI.summary, duplicatesUI.results);
+    h("div", { class: "spacer" }), duplicatesUI.summary, duplicatesUI.controls, duplicatesUI.results);
   $("#tab-duplicates").replaceChildren(duplicatesUI.root);
   drawDuplicates();
 }
@@ -492,14 +530,100 @@ async function resumeDuplicateScan() {
   if (scan.status === "running") pollScan();
 }
 
+const DUP_STATUS = {
+  unmatched: { label: "Not on tracker", cls: "unmatched", order: 0 },
+  similar: { label: "Similar only", cls: "similar", order: 1 },
+  matched: { label: "Duplicate", cls: "duplicate", order: 2 },
+  skipped: { label: "Skipped", cls: "skipped", order: 3 },
+};
+const VERDICT_LABEL = { duplicate: "Duplicate", similar: "Similar", partial: "Partial", possible: "Possible" };
+const dupSize = (n) => (n ? fmtSize(n) : "n/a");
+
+// "Yours": what the scanner understood about the local item, with its size always shown.
+function dupYours(item) {
+  const l = item.local || {};
+  const chips = [l.display, l.scope, l.resolution, l.type, l.codec, l.hdr, l.edition, (l.formats || []).join("/"), l.quality,
+    l.files > 1 ? `${l.files} files` : ""].filter(Boolean);
+  return h("div", { class: "dup-yours" }, h("span", { class: "k" }, "Yours"),
+    chips.map((c) => h("span", { class: "chip" }, c)),
+    h("span", { class: "chip size" }, l.size ? fmtSize(l.size) : "size unknown"));
+}
+
+// Tracker results next to your item: verdict, name, size (and how it compares), quality, seeders, why.
+function dupMatchTable(item) {
+  if (!item.matches || !item.matches.length) return null;
+  const shown = item.matches.slice(0, 6);
+  const rows = shown.map((mt) => h("tr", {},
+    h("td", {}, h("span", { class: "verdict " + mt.verdict }, VERDICT_LABEL[mt.verdict] || mt.verdict)),
+    h("td", { class: "name" }, mt.url && /^https?:\/\//.test(mt.url) ? h("a", { href: mt.url, target: "_blank", rel: "noopener noreferrer" }, mt.name) : mt.name),
+    h("td", { class: "num" }, dupSize(mt.size), mt.size_note ? h("div", { class: "muted small" }, mt.size_note) : null),
+    h("td", {}, mt.quality || [mt.resolution, mt.type].filter(Boolean).join(" ") || "–"),
+    h("td", { class: "num" }, mt.seeders == null ? "–" : mt.seeders),
+    h("td", { class: "why" }, (mt.reasons || []).join(" · "))));
+  const more = item.match_count - shown.length;
+  return h("div", { class: "tbl" }, h("table", { class: "match-table" },
+    h("thead", {}, h("tr", {}, ["", "On the tracker", "Size", "Quality", "Seeds", "Why"].map((t) => h("th", {}, t)))),
+    h("tbody", {}, rows)),
+    more > 0 ? h("div", { class: "muted small" }, `… and ${more} more related release(s)`) : null);
+}
+
+// What was searched, how many results each search returned, and what was set aside and why.
+function dupLog(item, d) {
+  const log = item.search_log || [];
+  const ignored = item.ignored || [];
+  return h("details", { open: d.open.has(item.path),
+      ontoggle: (e) => { e.target.open ? d.open.add(item.path) : d.open.delete(item.path); } },
+    h("summary", {}, `How this was searched: ${log.length} search(es), ${item.checked || 0} tracker result(s) checked`),
+    h("ul", { class: "dup-log" }, log.map((e) => h("li", {}, h("code", {}, e.query), ` → ${e.results} result(s)`,
+      e.capped ? " - hit the page limit, so the search was narrowed" : "", e.cached ? " (cached)" : ""))),
+    ignored.length ? h("div", {}, h("div", { class: "muted small" }, `Right title, but set aside (${item.ignored_count || ignored.length}):`),
+      h("ul", { class: "dup-log" }, ignored.map((ig) => h("li", {}, ig.name, " - ", h("em", {}, ig.why), ig.size ? ` (${fmtSize(ig.size)})` : "")))) : null);
+}
+
+function dupCard(item, d) {
+  const st = DUP_STATUS[item.status] || DUP_STATUS.skipped;
+  const uploadable = item.status === "unmatched" || item.status === "similar";
+  const c = item.coverage;
+  if (item.status === "skipped") return h("div", { class: "dup-card skipped" }, h("div", { class: "dup-head" },
+    h("strong", { class: "grow" }, item.name), h("span", { class: "pill skipped" }, st.label)),
+    h("div", { class: "muted small" }, "No supported media (video, music, audiobook or book files) in this folder, so it was not searched."));
+  return h("div", { class: "dup-card " + st.cls },
+    h("div", { class: "dup-head" },
+      uploadable ? h("input", { type: "checkbox", checked: d.selected.has(item.path), title: "Include in the batch",
+        onchange: (e) => { e.target.checked ? d.selected.add(item.path) : d.selected.delete(item.path); drawDuplicates(); } }) : null,
+      h("strong", { class: "grow" }, item.name), h("span", { class: "muted small" }, item.kind), h("span", { class: "pill " + st.cls }, st.label)),
+    item.headline ? h("div", { class: "dup-headline" }, item.headline) : null,
+    dupYours(item),
+    dupMatchTable(item),
+    c ? h("div", { class: "muted small" }, `Individual episodes already on the tracker: ${c.have}${c.total ? "/" + c.total : ""}` + (c.missing ? ` (missing ${c.missing})` : "") + ".") : null,
+    item.closest && item.closest.length ? h("div", { class: "muted small" }, "Closest names on the tracker (not matched): " + item.closest.map((x) => x.name).join(" · ")) : null,
+    dupLog(item, d));
+}
+
+function dupExportCsv() {
+  const d = state.duplicates;
+  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = [["status", "name", "path", "your_size_bytes", "headline", "best_match", "best_match_size_bytes", "best_match_verdict"]];
+  for (const it of d.results) {
+    const b = (it.matches || [])[0] || {};
+    rows.push([it.status, it.name, it.path, (it.local || {}).size, it.headline, b.name, b.size, b.verdict]);
+  }
+  const url = URL.createObjectURL(new Blob([rows.map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv" }));
+  const a = h("a", { href: url, download: "duplicate-scan.csv" });
+  document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+}
+
 function drawDuplicates() {
   const d = state.duplicates, m = d.meta;
+  d.filter = d.filter || "all"; d.text = d.text || ""; d.open = d.open || new Set();
   const running = !!m && m.status === "running";
   if (duplicatesUI.scanBtn) { duplicatesUI.scanBtn.disabled = running; duplicatesUI.cancelBtn.hidden = !running; }
+  duplicatesUI.controls.hidden = !m;
   if (!m) { duplicatesUI.summary.replaceChildren(); duplicatesUI.results.replaceChildren(); return; }
 
-  const by = (s) => d.results.filter((x) => x.status === s);
-  const unmatched = by("unmatched"), matched = by("matched"), skipped = by("skipped");
+  const by = (st) => d.results.filter((x) => x.status === st);
+  const counts = { all: d.results.length, unmatched: by("unmatched").length, similar: by("similar").length,
+    matched: by("matched").length, skipped: by("skipped").length };
   const complete = m.status === "done";
   const headline = {
     running: `Scanning ${m.done}/${m.total}`, done: `Scanned ${m.done} item(s)`,
@@ -507,45 +631,49 @@ function drawDuplicates() {
   }[m.status] || m.status;
   duplicatesUI.summary.replaceChildren(
     h("div", { class: "row" }, h("strong", {}, headline),
-      h("span", { class: "muted small" }, `${matched.length} with tracker matches · ${unmatched.length} unmatched · ${skipped.length} skipped`)),
+      h("span", { class: "muted small" }, `${m.searches || 0} tracker search(es) so far; results are cached, so repeats are free`)),
     running && h("div", { class: "bar" }, h("div", { style: `width:${m.total ? Math.round(100 * m.done / m.total) : 0}%` })),
     running && m.current && h("div", { class: "muted small" }, "Searching: " + m.current),
     m.error && h("div", { class: "err" }, m.error),
     !complete && !running && h("div", { class: "muted small" }, "The scan is incomplete, so adding to a batch is disabled. Results so far are shown below."));
 
-  const addPaths = (paths) => guard(async () => {
-    await queueJobs(paths, getDupOpts());
-    paths.forEach((p) => d.selected.delete(p));
-  });
-  const chosen = unmatched.filter((x) => d.selected.has(x.path)).map((x) => x.path);
-  const unmatchedPanel = h("div", { class: "panel" },
-    h("div", { class: "row" }, h("h2", { class: "grow" }, `No tracker matches (${unmatched.length})`),
-      h("button", { class: "btn small", onclick: () => { d.selected = new Set(unmatched.map((x) => x.path)); drawDuplicates(); } }, "Select all"),
-      h("button", { class: "btn small", onclick: () => { d.selected.clear(); drawDuplicates(); } }, "Clear selection")),
-    unmatched.length ? h("div", { class: "dup-list" }, unmatched.map((item) => h("label", { class: "dup-item" },
-      h("input", { type: "checkbox", checked: d.selected.has(item.path), onchange: (e) => { e.target.checked ? d.selected.add(item.path) : d.selected.delete(item.path); drawDuplicates(); } }),
-      h("span", { class: "grow" }, h("strong", {}, item.name), h("span", { class: "muted small" }, `${item.kind} · search: ${item.query}`))))) : h("div", { class: "empty" }, running ? "Nothing yet…" : "No unmatched items to add."),
-    h("div", { class: "row" }, h("span", { class: "muted small grow" }, `${chosen.length} selected`),
-      h("button", { class: "btn", disabled: !complete || !chosen.length, onclick: addPaths(chosen) }, `Add selected as batch (${chosen.length})`),
-      h("button", { class: "btn primary", disabled: !complete || !unmatched.length, onclick: guard(async () => {
-        const all = unmatched.map((x) => x.path);
-        if (!confirm(`Queue all ${all.length} item(s) with no tracker match as jobs?`)) return;
-        await addPaths(all)();
-      }) }, `Add all unmatched as batch (${unmatched.length})`)));
-  const matchedRows = matched.map((item) => {
-    const lines = item.matches.slice(0, 5).map((mt) => {
-      const meta = [mt.resolution, mt.type, mt.seeders == null ? "" : `${mt.seeders} seeders`].filter(Boolean);
-      return h("span", { class: "match-line" }, mt.name + (meta.length ? " · " + meta.join(" · ") : ""));
-    });
-    return h("div", { class: "dup-item matched" }, h("span", { class: "grow" },
-      h("strong", {}, item.name), h("span", { class: "muted small" }, `Search: ${item.query}`), ...lines));
-  });
-  const matchedPanel = h("div", { class: "panel" }, h("h2", {}, `Possible duplicates (${matched.length})`),
-    matched.length ? h("div", { class: "dup-list" }, matchedRows) : h("div", { class: "empty" }, running ? "Nothing yet…" : "No tracker matches were found."));
-  const skippedPanel = skipped.length ? h("div", { class: "panel" }, h("h2", {}, `Skipped (${skipped.length})`),
-    h("p", { class: "muted small" }, "These folders contain no supported media (video, music, audiobook or book files), so they were not searched and cannot be queued."),
-    ...skipped.map((item) => h("div", { class: "muted small" }, item.name))) : null;
-  duplicatesUI.results.replaceChildren(unmatchedPanel, h("div", { class: "spacer" }), matchedPanel, skippedPanel);
+  // filter chips
+  const chip = (key, label) => h("button", { class: "btn small" + (d.filter === key ? " on" : ""),
+    onclick: () => { d.filter = key; drawDuplicates(); } }, `${label} (${counts[key]})`);
+  duplicatesUI.chipsBox.replaceChildren(chip("all", "All"), chip("unmatched", "Not on tracker"), chip("similar", "Similar only"),
+    chip("matched", "Duplicates"), chip("skipped", "Skipped"),
+    h("details", { class: "legend" }, h("summary", {}, "What do these mean?"),
+      h("ul", { class: "dup-log" },
+        h("li", {}, h("b", {}, "Not on tracker"), ": nothing relevant found. Safe to upload."),
+        h("li", {}, h("b", {}, "Similar only"), ": same title, but the tracker's release differs from yours in resolution, source, encode, format or size, or has only some episodes of your season pack. Usually fine to upload; check the table."),
+        h("li", {}, h("b", {}, "Duplicate"), ": the same release is already there, or a season / series pack that contains your episode."),
+        h("li", {}, h("b", {}, "Possible"), " (a row label): the name only partly matches; worth a quick look."))));
+
+  // actions
+  const uploadable = d.results.filter((x) => x.status === "unmatched" || x.status === "similar");
+  const unmatched = by("unmatched");
+  const chosen = uploadable.filter((x) => d.selected.has(x.path));
+  const pick = (items) => () => { d.selected = new Set(items.map((x) => x.path)); drawDuplicates(); };
+  duplicatesUI.actionsBox.replaceChildren(
+    h("button", { class: "btn small", onclick: pick(unmatched) }, `Select not on tracker (${unmatched.length})`),
+    h("button", { class: "btn small", onclick: pick(uploadable) }, `Select not on tracker + similar (${uploadable.length})`),
+    h("button", { class: "btn small", onclick: pick([]) }, "Clear"),
+    h("span", { class: "grow muted small" }, `${chosen.length} selected`),
+    h("button", { class: "btn small", onclick: dupExportCsv }, "Download CSV"),
+    h("button", { class: "btn primary", disabled: !complete || !chosen.length, onclick: guard(async () => {
+      const sim = chosen.filter((x) => x.status === "similar").length;
+      if (sim && !confirm(`${sim} of the ${chosen.length} selected item(s) have a similar release on the tracker (different resolution, source, format or size). Queue them anyway?`)) return;
+      await queueJobs(chosen.map((x) => x.path), getDupOpts());
+      chosen.forEach((x) => d.selected.delete(x.path));
+    }) }, `Add selected as batch (${chosen.length})`));
+
+  // cards
+  const q = d.text.trim().toLowerCase();
+  const visible = d.results
+    .filter((x) => (d.filter === "all" || x.status === d.filter) && (!q || x.name.toLowerCase().includes(q)))
+    .sort((a, b) => (DUP_STATUS[a.status] || DUP_STATUS.skipped).order - (DUP_STATUS[b.status] || DUP_STATUS.skipped).order || a.name.localeCompare(b.name));
+  duplicatesUI.results.replaceChildren(...(visible.length ? visible.map((x) => dupCard(x, d))
+    : [h("div", { class: "empty" }, running ? "Nothing yet…" : d.results.length ? "No items match this filter." : "No items were found.")]));
 }
 
 /* ---------------- JOBS tab ---------------- */

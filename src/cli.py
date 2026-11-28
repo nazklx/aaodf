@@ -9,13 +9,14 @@ import requests
 from pathlib import Path
 
 from .config import config
-from .core import find_videos, episode_videos, episode_info, extract_frames, pause
+from .core import find_videos, episode_videos, episode_info, extract_frames, human_size, pause
 from .media import (KIND_LABELS, MEDIA_EXTS, build_nfo, detect_kind,
                     lookup_media, media_sources, media_tags, meta_description, normalize_hint)
+from .dupes import check_item, describe_local
 from .models import Job
 from .tmdb import lookup_tmdb
 from .tracker import (build_torrent, host_screenshots, print_description_block,
-                      upload_release, update_description, search_tracker, tracker_search_title)
+                      upload_release, update_description)
 
 def read_mediainfo(video: Path) -> str:
     text = subprocess.run(["mediainfo", str(video)], capture_output=True,
@@ -129,7 +130,24 @@ def process_target(target: Path, media_type: str | None = None) -> bool:
     return upload_release(job, read_mediainfo(first), extract_frames_func=extract_frames)
 
 
+def _print_match(match: dict) -> None:
+    extra = [match["quality"]] if match.get("quality") else []
+    if match.get("size"):
+        extra.append(human_size(match["size"]) + (f", {match['size_note']}" if match.get("size_note") else ""))
+    else:
+        extra.append("size n/a")
+    if match.get("seeders") is not None:
+        extra.append(f"{match['seeders']} seeders")
+    print(f"      [{match['verdict']}] {match['name']}" + (f" ({', '.join(extra)})" if extra else ""))
+    if match.get("reasons"):
+        print(f"          {'; '.join(match['reasons'])}")
+
+
 def scan_download_directory(root: Path) -> list[Path] | None:
+    """Check every folder / top-level media file against the tracker (see src/dupes.py).
+
+    Returns the items worth uploading: nothing relevant on the tracker, or only alternate
+    releases (other resolution / source / format, some episodes of a season pack)."""
     if not root.is_dir():
         print(f"Error: Not a directory: {root}")
         return None
@@ -146,54 +164,68 @@ def scan_download_directory(root: Path) -> list[Path] | None:
         print("No folders or top-level media files (video, audio, books) were found.")
         return []
 
-    unmatched: list[Path] = []
-    matched_count = 0
-    skipped_count = 0
+    uploadable: list[Path] = []
+    duplicates = similar = unmatched = skipped = 0
+    cache: dict = {}   # tracker results by query, shared by the whole scan
     print(f"Scanning {len(candidates)} folders/files in: {root}\n")
     hint = normalize_hint(config.get("media_type", "auto"))
     for index, candidate in enumerate(candidates, 1):
-        kind = detect_kind(candidate, hint) or "video"
-        query = tracker_search_title(candidate.name, kind)
-        print(f"[{index}/{len(candidates)}] Searching: {candidate.name}")
-        print(f"    Tracker query: {query}")
+        kind = detect_kind(candidate, hint)
+        print(f"[{index}/{len(candidates)}] Checking: {candidate.name}")
+        if candidate.is_dir() and kind is None:
+            skipped += 1
+            print("    Skipping batch list: folder contains no supported media.")
+            continue
+        local = describe_local(candidate, kind)
         try:
-            matches = search_tracker(query)
+            result = check_item(local, None, cache)
         except (requests.RequestException, ValueError, RuntimeError) as exc:
             print(f"Tracker search failed: {exc}")
             print("Scan stopped; no items will be marked as unmatched from an incomplete scan.")
             return None
-        if matches:
-            matched_count += 1
-            print(f"    Found {len(matches)} possible duplicate(s):")
-            for match in matches[:5]:
-                extra = []
-                if match.get("resolution"):
-                    extra.append(str(match["resolution"]))
-                if match.get("type"):
-                    extra.append(str(match["type"]))
-                if match.get("seeders") is not None:
-                    extra.append(f"{match['seeders']} seeders")
-                suffix = f" ({', '.join(extra)})" if extra else ""
-                print(f"      - {match['name']}{suffix}")
-            if len(matches) > 5:
-                print(f"      ... and {len(matches) - 5} more")
+        info = result["local"]
+        details = [info.get("scope"), info.get("resolution"), info.get("type"), info.get("codec"),
+                   "/".join(info.get("formats") or []) or None,
+                   human_size(info["size"]) if info.get("size") else None]
+        print(f"    Parsed: {info.get('display') or info.get('title')} - {', '.join(str(d) for d in details if d)}")
+        print("    Searched: " + " | ".join(f"{e['query']} ({e['results']}{'+' if e['capped'] else ''})"
+                                               for e in result["search_log"]))
+        print(f"    {result['headline']}")
+        for match in result["matches"][:5]:
+            _print_match(match)
+        if result["match_count"] > 5:
+            print(f"      ... and {result['match_count'] - 5} more")
+        if result["status"] == "unmatched" and result.get("closest"):
+            print("    Closest names (not matched): " + "; ".join(c["name"] for c in result["closest"]))
+        for ig in result.get("ignored", [])[:3]:
+            print(f"      ignored: {ig['name']} - {ig['why']}")
+        cov = result.get("coverage")
+        if cov:
+            total = f"/{cov['total']}" if cov.get("total") else ""
+            print(f"    Tracker already has {cov['have']}{total} of these episodes individually"
+                  + (f" (missing {cov['missing']})" if cov.get("missing") else ""))
+        if result["status"] == "matched":
+            duplicates += 1
+            print("    => DUPLICATE")
+        elif result["status"] == "similar":
+            similar += 1
+            uploadable.append(candidate)
+            print("    => similar release(s) only; not an exact duplicate")
         else:
-            print("    No tracker matches.")
-            if candidate.is_dir() and detect_kind(candidate, hint) is None:
-                skipped_count += 1
-                print("    Skipping batch list: folder contains no supported media.")
-            else:
-                unmatched.append(candidate)
+            unmatched += 1
+            uploadable.append(candidate)
+            print("    => no tracker matches")
 
-    print(f"\nScan complete: {matched_count} matched, {len(unmatched)} unmatched, {skipped_count} skipped.")
-    return unmatched
+    print(f"\nScan complete: {duplicates} duplicate, {similar} similar only, "
+          f"{unmatched} unmatched, {skipped} skipped.")
+    return uploadable
 
 
 def select_batch(items: list[Path]) -> list[Path]:
     if not items:
         print("Nothing to add.")
         return []
-    print("\nItems with no tracker search results:")
+    print("\nItems that are not exact duplicates on the tracker:")
     for i, path in enumerate(items, 1):
         kind = "folder" if path.is_dir() else "file"
         print(f"  {i:>3}) [{kind}] {path.name}")

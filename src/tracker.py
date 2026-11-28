@@ -58,6 +58,12 @@ MAX_PROMO_DAYS = 3650
 # sent in the description and, when `musicbrainz_link_field` / `openlibrary_link_field` is set in the
 # config, also as that extra form field (see tracker_payload()).
 INTERNAL_KEYS = ("source_url", "source_site")
+
+# Tracker ids for non-video uploads, hardcoded (no config keys). Categories match the ones in
+# CATEGORY_CHOICES above. A type id of 0 means "don't send type_id at all" (see tracker_payload()).
+# Both can still be changed per upload in the pre-upload form.
+MEDIA_CATEGORY_IDS = {"music": 38, "audiobook": 44, "book": 46}
+MEDIA_TYPE_IDS = {"music": 0, "audiobook": 0, "book": 0}
 MAX_URL_LEN = 500
 _URL_RE = re.compile(r"^https?://\S+$")
 
@@ -167,6 +173,8 @@ def tracker_payload(fields: dict) -> dict:
             data.pop(key, None)
     if not data.get("mediainfo"):         # books have none
         data.pop("mediainfo", None)
+    if not data.get("type_id"):           # music / audiobooks / books without a type id: leave it out
+        data.pop("type_id", None)
     link, site = str(fields.get("source_url") or ""), str(fields.get("source_site") or "")
     link_field = str(load_config().get(f"{site}_link_field", "") or "").strip() if site else ""
     if link and link_field:
@@ -201,8 +209,8 @@ def compute_media_plan(job: Job, mediainfo_text: str) -> Plan | None:
         "name": name,
         "description": job.description or name,
         "mediainfo": mediainfo_text,
-        "category_id": _media_id(f"{kind}_category_id"),
-        "type_id": _media_id(f"{kind}_type_id"),
+        "category_id": MEDIA_CATEGORY_IDS[kind],
+        "type_id": MEDIA_TYPE_IDS[kind],
         "tmdb": 0,
         "anonymous": int(ANONYMOUS_UPLOAD),
         "personal_release": int(PERSONAL_RELEASE),
@@ -217,14 +225,13 @@ def compute_media_plan(job: Job, mediainfo_text: str) -> Plan | None:
     return Plan(fields, False, None, kind, True, meta, [], media_kind=kind)
 
 def plan_problems(plan: Plan) -> list[str]:
-    """Things that must be fixed before this plan can be uploaded (non-video ids come from the config)."""
+    """Things that must be fixed before this plan can be uploaded (non-video category ids are hardcoded;
+    this only trips if the id was edited away in the pre-upload form)."""
     if is_video(plan.media_kind):
         return []
-    problems = []
-    for key, label in (("category_id", "Category"), ("type_id", "Type")):
-        if int(plan.fields.get(key) or 0) < 1:
-            problems.append(f"{label} id is not set - set {plan.media_kind}_{key} in the config or enter it in the upload form")
-    return problems
+    if int(plan.fields.get("category_id") or 0) < 1:
+        return ["Category id is not set - enter it in the upload form"]
+    return []
 
 def compute_plan(job: Job, mediainfo_text: str) -> Plan | None:
     from .tmdb import parse_release
@@ -247,9 +254,9 @@ def compute_plan(job: Job, mediainfo_text: str) -> Plan | None:
 
     tv = tv_numbers(job.sources)
     is_tv = tv is not None or info.kind == "tv"
-    if is_tv and tv is None:
-        print("This looks like TV but no SxxExx numbers were found in file names - skipping tracker upload.")
-        return None
+   # if is_tv and tv is None:
+   #     print("This looks like TV but no SxxExx numbers were found in file names - skipping tracker upload.")
+   #     return None
     if is_tv != (info.kind == "tv"):
         print(f"File types mismatch TMDB match ({info.label}) - skipping tracker upload.")
         return None
@@ -369,8 +376,8 @@ def apply_edits(plan: Plan, raw: str) -> list[str]:
                 staged[key] = value.strip() or plan.fields["name"]
         elif key == "type_id":
             if not is_video(plan.media_kind):
-                if (number := _whole(value, 1, 10**6)) is None:
-                    errors.append("Type must be a whole number from 1 to 1000000")
+                if (number := _whole(value, 0, 10**6)) is None:      # 0 = don't send a type id
+                    errors.append("Type must be a whole number from 0 to 1000000")
                 else:
                     staged[key] = number
             elif _whole(value, 0, 10**6) not in TYPE_IDS.values():
@@ -442,7 +449,7 @@ def print_media_plan(plan: Plan) -> None:
     print(f"  Name:         {f['name']}")
     print(f"  Kind:         {KIND_LABELS.get(plan.media_kind, plan.media_kind)}")
     print(f"  Category:     id {f['category_id'] or 'NOT SET'}")
-    print(f"  Type:         id {f['type_id'] or 'NOT SET'}")
+    print(f"  Type:         {'id ' + str(f['type_id']) if f['type_id'] else 'none (not sent)'}")
     if f.get("resolution_id"):
         print(f"  Resolution:   id {f['resolution_id']}")
     if plan.info:
@@ -599,6 +606,29 @@ def _tracker_get(endpoint: str, headers: dict, params: dict,
     raise last if last else RuntimeError("Tracker search failed")
 
 
+def _torrent_page_url(item_id: object, attrs: dict, endpoint: str) -> str | None:
+    """Link to a torrent's page on the tracker: the API's own details_link, else <site>/torrents/<id>."""
+    link = attrs.get("details_link")
+    if isinstance(link, str) and link.strip().startswith(("http://", "https://")):
+        return link.strip()
+    if item_id in (None, ""):
+        return None
+    parsed = urlsplit(endpoint)
+    if not parsed.scheme or not parsed.netloc:
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}/torrents/{item_id}"
+
+
+def _size_bytes(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        size = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return size if size >= 0 else None
+
+
 def search_tracker(title: str, cancel: threading.Event | None = None) -> list[dict]:
     current = load_config()
     token = str(current.get("tracker_api_token", "")).strip()
@@ -625,12 +655,15 @@ def search_tracker(title: str, cancel: threading.Event | None = None) -> list[di
             if not isinstance(item, dict):
                 continue
             attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else item
+            item_id = item.get("id") or attrs.get("id")
             matches.append({
-                "id": item.get("id") or attrs.get("id"),
+                "id": item_id,
                 "name": attrs.get("name") or attrs.get("title") or "Unknown torrent",
                 "seeders": attrs.get("seeders"),
                 "resolution": attrs.get("resolution"),
                 "type": attrs.get("type"),
+                "size": _size_bytes(attrs.get("size")),                 # bytes
+                "url": _torrent_page_url(item_id, attrs, endpoint),     # the torrent's page on the tracker
             })
         meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
         last_page = int(meta.get("last_page") or page)
@@ -638,6 +671,69 @@ def search_tracker(title: str, cancel: threading.Event | None = None) -> list[di
             break
         page += 1
     return matches
+
+
+# ---- TV duplicate checks: a season pack and a single episode are different torrents ----
+_TV_EPISODE_RE = re.compile(r"(?<![A-Za-z0-9])S(\d{1,3})[ ._-]?E(\d{1,4})(?![0-9])", re.I)
+_TV_SEASON_RE = re.compile(r"(?<![A-Za-z0-9])S(\d{1,3})(?:[ ._]?-[ ._]?S?(\d{1,3}))?(?![A-Za-z0-9])", re.I)
+_TV_SEASON_WORD_RE = re.compile(
+    r"(?<![A-Za-z0-9])Seasons?[ ._]?(\d{1,3})(?:[ ._]?(?:-|to)[ ._]?(\d{1,3}))?(?![0-9])", re.I)
+
+
+def tv_target_info(candidate: Path) -> dict | None:
+    """What a local file / folder is as a TV upload, judged the same way the uploader does it
+    (more than one episode file = season pack). None when it has no SxxExx file names."""
+    from .core import find_videos, episode_videos, episode_info
+    sources = episode_videos(find_videos(candidate))
+    infos = [i for i in map(episode_info, sources) if i]
+    if not infos:
+        return None
+    if len(sources) > 1:
+        seasons = sorted({s for s, _ in infos})
+        first, last = seasons[0], seasons[-1]
+        tag = f"S{first:02d}" if first == last else f"S{first:02d}-S{last:02d}"
+        return {"pack": True, "season": first, "season_end": last, "episode": 0, "tag": tag}
+    season, episode = infos[0]
+    return {"pack": False, "season": season, "season_end": season, "episode": episode,
+            "tag": f"S{season:02d}E{episode:02d}"}
+
+
+def parse_tv_name(name: str) -> tuple[str, int, int] | None:
+    """Classify a tracker torrent name: ("episode", season, episode), ("pack", first_season,
+    last_season), or None when the name carries no season information."""
+    if m := _TV_EPISODE_RE.search(name):
+        return "episode", int(m.group(1)), int(m.group(2))
+    m = _TV_SEASON_RE.search(name) or _TV_SEASON_WORD_RE.search(name)
+    if m:
+        first = int(m.group(1))
+        last = int(m.group(2)) if m.group(2) else first
+        return "pack", min(first, last), max(first, last)
+    return None
+
+
+def filter_tv_matches(matches: list[dict], target: dict) -> tuple[list[dict], int]:
+    """Keep only tracker results that are the same kind of release as the local TV item.
+
+    A season pack only collides with season packs that cover its season(s); a single episode only
+    with that same episode. Other seasons, other episodes and pack-vs-episode are not duplicates.
+    Names with no season information are kept (we can't rule them out). Each kept match gets a
+    "release" label ("season pack" / "episode" / None). Returns (kept, number_dropped)."""
+    kept, dropped = [], 0
+    for match in matches:
+        parsed = parse_tv_name(str(match.get("name") or ""))
+        if parsed is None:
+            kept.append({**match, "release": None})
+            continue
+        kind, a, b = parsed
+        if target["pack"]:
+            same = kind == "pack" and a <= target["season_end"] and b >= target["season"]
+        else:
+            same = kind == "episode" and a == target["season"] and b == target["episode"]
+        if same:
+            kept.append({**match, "release": "season pack" if kind == "pack" else "episode"})
+        else:
+            dropped += 1
+    return kept, dropped
 
 
 def _response_download_url(body: object) -> str | None:

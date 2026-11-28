@@ -17,7 +17,7 @@ from flask import Flask, Response, abort, jsonify, make_response, redirect, requ
 from src.config import MEDIA_TYPES
 from src.media import file_class
 from .jobs import ACTIVE, OUTPUT, ROOT, STATE_DIR, JobManager, clean_options, clean_plan_edits, inspect_target
-from .scanner import ScanBusy, ScanManager, ScanTooLarge
+from .scanner import ScanBusy, ScanManager, ScanTooLarge, path_size
 
 SENSITIVE = ("announce_url", "tmdb_api_key", "tracker_api_token", "upload_endpoint")
 BOOL_KEYS = ("confirm_before_upload", "anonymous_upload", "personal_release", "stream_optimized",
@@ -29,9 +29,7 @@ URL_KEYS = ("musicbrainz_url", "coverart_url", "openlibrary_url", "openlibrary_c
 LINK_FIELD_KEYS = ("musicbrainz_link_field", "openlibrary_link_field")
 ENUM_KEYS = {"media_type": MEDIA_TYPES, "book_name_order": ("author_title", "title_author")}
 NUM_KEYS = ("screenshot_count", "screenshot_start_seconds", "screenshot_interval_seconds", "tracker_search_rate_limit",
-            "music_category_id", "audiobook_category_id", "book_category_id",
-            "music_type_id", "audiobook_type_id", "book_type_id", "media_resolution_id",
-            "metadata_timeout_seconds")
+            "media_resolution_id", "metadata_timeout_seconds")
 FLOAT_KEYS = {"musicbrainz_request_interval": (1.0, 60.0), "openlibrary_request_interval": (0.0, 60.0)}
 _LINK_FIELD_RE = re.compile(r"^[A-Za-z0-9_.\-\[\]]{0,64}$")
 # Default promotion flags (set in config.json, overridable per job); read-only in the web UI.
@@ -114,6 +112,17 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
         entries.sort(key=lambda x: (not x["dir"], x["name"].lower()))
         parent = str(p.parent) if p != fs_root else None
         return jsonify(path=str(p), parent=parent, root=str(fs_root), entries=entries, truncated=truncated)
+
+    @app.get("/api/fs/size")
+    def fs_size():
+        """Recursive size of one folder (the Files tab asks for these one by one, so listing stays fast)."""
+        raw = request.args.get("path", "")
+        if not raw:
+            abort(400, "No path given")
+        p = safe_path(raw)
+        if not p.exists():
+            abort(404, "No such path")
+        return jsonify(path=str(p), size=path_size(p))
 
     @app.get("/api/inspect")
     def inspect():
@@ -361,8 +370,6 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
             "screenshot_start_seconds": (0, 86400),
             "screenshot_interval_seconds": (1, 86400),
             "tracker_search_rate_limit": (1, 600),
-            "music_category_id": (0, 99999999), "audiobook_category_id": (0, 99999999), "book_category_id": (0, 99999999),
-            "music_type_id": (0, 99999999), "audiobook_type_id": (0, 99999999), "book_type_id": (0, 99999999),
             "media_resolution_id": (0, 99999999),
             "metadata_timeout_seconds": (1, 300),
         }

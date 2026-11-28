@@ -53,14 +53,7 @@ DEFAULT_CONFIG = {
     # How book / audiobook folders are named when there are no usable tags:
     # "author_title" ("Author - Title (Year)") or "title_author".
     "book_name_order": "author_title",
-    # Tracker ids for non-video uploads. 0 = not set: the upload is blocked until you set them
-    # here or type them into the pre-upload form.
-    "music_category_id": 0,
-    "audiobook_category_id": 0,
-    "book_category_id": 0,
-    "music_type_id": 0,
-    "audiobook_type_id": 0,
-    "book_type_id": 0,
+    # (Category / type ids for music, audiobooks and books are hardcoded in src/tracker.py.)
     "media_resolution_id": 0,     # resolution_id sent for non-video uploads; 0 = leave it out
     # Name of the extra upload form field that carries the MusicBrainz / Open Library link.
     # "" = no extra field; the link is always part of the description either way.

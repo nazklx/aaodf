@@ -115,12 +115,47 @@ button.btn.on { background: var(--sel); color: var(--accent); border-color: var(
 .form .f { display: grid; gap: 4px; }
 
 /* duplicate scanner and server-side directory picker */
-.dup-list { display: grid; gap: 6px; margin: 10px 0; }
-.dup-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); min-width: 0; }
-.dup-item > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.dup-item input { margin-top: 3px; }
-.dup-item.matched { align-items: flex-start; }
-.match-line { color: var(--muted); font-size: 12px; padding-top: 3px; }
+.dup-controls { display: grid; gap: 8px; margin-bottom: 10px; }
+.dup-controls[hidden] { display: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.btn.small { padding: 3px 9px; font-size: 12px; }
+.dup-actions { flex-wrap: wrap; }
+.legend { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+.legend summary { cursor: pointer; }
+.dup-card { display: grid; gap: 8px; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px; background: var(--panel); min-width: 0; }
+.dup-card.unmatched { border-left-color: var(--ok); }
+.dup-card.similar { border-left-color: var(--warn); }
+.dup-card.duplicate { border-left-color: var(--bad); }
+.dup-card.skipped { border-left-color: var(--line); opacity: .75; }
+.dup-head { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.dup-head strong { overflow-wrap: anywhere; }
+.dup-headline { font-size: 13px; }
+.pill { font-size: 11px; font-weight: 700; padding: 2px 9px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; }
+.pill.unmatched { color: var(--ok); }
+.pill.similar { color: var(--warn); }
+.pill.duplicate { color: var(--bad); }
+.pill.skipped { color: var(--muted); }
+.dup-yours { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 12px; }
+.dup-yours .k { color: var(--muted); font-weight: 600; margin-right: 2px; }
+.chip { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; }
+.chip.size { font-weight: 700; border-color: var(--accent); color: var(--accent); }
+.tbl { overflow-x: auto; }
+.match-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.match-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 3px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.match-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.match-table td.name { overflow-wrap: anywhere; min-width: 220px; }
+.match-table td.num { white-space: nowrap; text-align: right; }
+.match-table td.why { color: var(--muted); min-width: 200px; }
+.match-table tr:last-child td { border-bottom: 0; }
+.dup-log { margin: 4px 0 0 18px; padding: 0; font-size: 12px; color: var(--muted); }
+.dup-log li { margin: 2px 0; overflow-wrap: anywhere; }
+.dup-log code { color: var(--text); }
+.dup-card details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.verdict { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; padding: 1px 6px; border-radius: 9px; border: 1px solid currentColor; white-space: nowrap; }
+.verdict.duplicate { color: var(--bad); }
+.verdict.similar { color: var(--warn); }
+.verdict.partial { color: var(--accent); }
+.verdict.possible { color: var(--muted); }
 .picker-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.55); display: grid; place-items: center; padding: 18px; }
 .picker { width: min(680px, 96vw); max-height: 85vh; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 12px 50px rgba(0,0,0,.25); }
 .picker-list { overflow: auto; min-height: 120px; max-height: 55vh; border: 1px solid var(--line); border-radius: 7px; padding: 5px; }
