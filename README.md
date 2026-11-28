@@ -34,3 +34,5 @@ This is made for hosting on your seedbox/server that's already seeding torrents 
 - Proper support for movie packs
 - Add Windows launcher
 - Add description builder
+- Add support for non-seedbox uploading (send tracker torrent to output folder/open, drag/drop, etc.)
+- Add support for combining releases
