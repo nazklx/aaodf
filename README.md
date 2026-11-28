@@ -15,7 +15,7 @@ This is made for hosting on your seedbox/server that's already seeding torrents 
 
 
 #### Notes:
-- This is made for a single, specific tracker
+- This is made for a single, specific UNIT3D-based tracker
 - Running as the same user as qbittorrent may help with permissions. You can also create a new user that's in the same group as qbittorrent as well. Most settings can be changed in webui, best practice to set your default settings here.
 
 #### First time startup
