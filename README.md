@@ -42,6 +42,7 @@ cd aaodf
 - Fix webdl v bluray v 264/265
 - Job queue backfilling too much
 - DD/AC3, pull from mediainfo to ensure
+- Modularize [tracker]'s IDs for better editing.
   
 duplicate scanning:
 
