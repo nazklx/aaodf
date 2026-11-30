@@ -7,5 +7,5 @@ if [ ! -x "${PYTHON_BIN}" ]; then
     python3 -m venv .venv
 fi
 "${PYTHON_BIN}" -m pip install --upgrade pip
-"${PYTHON_BIN}" -m pip install -r torf requests pyimgbox flask
+"${PYTHON_BIN}" -m pip install torf requests pyimgbox flask
 exec "${PYTHON_BIN}" -m webui "$@"
