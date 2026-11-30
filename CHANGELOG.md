@@ -1,3 +1,7 @@
+## Version 1.2.8 - Bug Fixes
+
+Trying another approach to get better duplicate scanning by splitting up the title. Fixed issue with job queue backfilling by the max concurrent jobs rather than 1 by 1. 
+
 ## Version 1.2.7 - Bug Fixes
 
 Move user files to cfg folder, fix encode detection

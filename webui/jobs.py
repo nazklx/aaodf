@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "output"
 STATE_DIR = OUTPUT / ".webui"
 ACTIVE = {"queued", "running", "awaiting_review", "awaiting_confirm"}
+SLOT_HOLDING = {"running", "awaiting_review", "awaiting_confirm"}
 MAX_LOG_LINES = 5000
 
 # Markers printed by the CLI. Kept in one place because the UI depends on them.
@@ -437,8 +438,8 @@ class JobManager:
             pass
 
     def _running_count(self) -> int:
-        # Jobs waiting on the user do not hold a slot, so a batch keeps moving.
-        return sum(1 for j in self.jobs.values() if j.status == "running")
+        # Paused jobs still have a live CLI process and keep their concurrency slot.
+        return sum(1 for j in self.jobs.values() if j.status in SLOT_HOLDING)
 
     def _pump(self) -> None:
         with self.lock:

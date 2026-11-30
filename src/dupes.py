@@ -42,7 +42,8 @@ from .tracker import _tracker_get, _tracker_search_url
 log = logging.getLogger(__name__)
 
 MAX_QUERIES = 3             # broad (bare title) queries per item
-MAX_TOTAL_QUERIES = 7       # hard cap per item, narrowing and specific queries included
+MAX_PART_QUERIES = 2        # focused title fragments to find punctuation / subtitle variants
+MAX_TOTAL_QUERIES = 9       # hard cap per item, including fragments, narrowing and specific queries
 MAX_PAGES = 10              # result pages (100 each) read per query
 EXACT_SIZE = 0.005          # sizes this close are treated as the same bytes (0.5 %)
 VIDEO_SIZE_TOLERANCE = 0.25  # same scope + quality but more than 25 % apart = different encode
@@ -293,20 +294,35 @@ def split_video_name(name: str) -> tuple[str, int | None]:
 
 
 def title_similarity(a: list[str], b: list[str]) -> float:
-    """0..1. Order independent; numbers (sequel numbers) must agree; a title that is a strict
-    subset of the other scores 0.5-1.0 depending on how much it covers."""
+    """0..1. Order independent; conflicting numbers do not match, but a missing number may.
+
+    Trackers sometimes omit a sequel number present in the local filename. That should remain a
+    partial match unless the release year also confirms it; it should not erase an otherwise
+    strong title match.
+    """
     A, B = set(a), set(b)
     if not A or not B:
         return 0.0
     if A == B:
         return 1.0
-    if _numbers(A) != _numbers(B):
+    numbers_a, numbers_b = _numbers(A), _numbers(B)
+    if numbers_a and numbers_b and numbers_a != numbers_b:
         return 0.0
     jac = len(A & B) / len(A | B)
     if A < B or B < A:
         short, long_ = sorted((A, B), key=len)
         return max(jac, 0.5 + 0.5 * len(short) / len(long_))
     return jac
+
+
+def _same_title_missing_number(a: list[str], b: list[str]) -> bool:
+    """True when titles differ only by one sequel number omitted on one side."""
+    A, B = set(a), set(b)
+    numbers_a, numbers_b = _numbers(A), _numbers(B)
+    if bool(numbers_a) == bool(numbers_b) or len(numbers_a | numbers_b) != 1:
+        return False
+    core_a, core_b = A - numbers_a, B - numbers_b
+    return bool(core_a) and core_a == core_b
 
 
 # ---------------------------------------------------------------- quality helpers
@@ -700,6 +716,15 @@ def _unique(queries: list[str]) -> list[str]:
     return out
 
 
+def _video_title_fragments(title: str) -> list[str]:
+    """Search stable parts of a title separately when punctuation breaks a full-name query."""
+    words = [word for word in tokens(title) if not word.isdigit()]
+    fragments = [" ".join(words[:2])] if len(words) >= 2 else []
+    if words and len(words[-1]) >= 4 and words[-1] not in words[:2]:
+        fragments.append(words[-1])
+    return _unique(fragments)[:MAX_PART_QUERIES]
+
+
 def build_queries(local: LocalRelease) -> list[str]:
     """Broad queries (no year), most specific first."""
     if local.is_video:
@@ -736,7 +761,8 @@ def plan_queries(local: LocalRelease) -> list[str]:
         # One broad query is a safety net for names without a year; short titles skip it.
         # "Up", "It", "Her": a bare-title search matches half the tracker, the year queries decide.
         broad = [] if len(fold(local.title)) <= 3 else broad[:1]
-    return _unique(spec + broad)[:MAX_TOTAL_QUERIES]
+    parts = _video_title_fragments(local.title) if local.is_video else []
+    return _unique(spec + broad + parts)[:MAX_TOTAL_QUERIES]
 
 
 def narrow_queries(local: LocalRelease) -> list[str]:
@@ -772,7 +798,13 @@ def _video_match(local: LocalRelease, rec: dict) -> tuple[bool, dict | None, str
     rname = rec["name"]
     rtitle, ryear = split_video_name(rname)
     ryear = ryear or _year_of(rec.get("year"))
-    score = title_similarity(tokens(local.title, junk=_JUNK_VIDEO), tokens(rtitle, junk=_JUNK_VIDEO))
+    local_title_tokens = tokens(local.title, junk=_JUNK_VIDEO)
+    remote_title_tokens = tokens(rtitle, junk=_JUNK_VIDEO)
+    score = title_similarity(local_title_tokens, remote_title_tokens)
+    number_omitted = bool(local.year and ryear == local.year
+                          and _same_title_missing_number(local_title_tokens, remote_title_tokens))
+    if number_omitted:
+        score = 1.0             # the year disambiguates a missing sequel number
     if score < TITLE_POSSIBLE:
         return False, None, None, score
     if local.year and ryear and abs(local.year - ryear) > 1:
@@ -811,6 +843,8 @@ def _video_match(local: LocalRelease, rec: dict) -> tuple[bool, dict | None, str
         reasons.append(f"{rscope.label()} already includes {local.scope.label()}")
     else:
         reasons.append(f"tracker has {rscope.label()} ({_partial_note(rscope)})")
+    if number_omitted:
+        reasons.append("tracker title omits a number; the release year matches")
     quality = " ".join(x for x in (r_res, _TYPE_LABEL.get(r_type or ""), rt.get("video")) if x)
     if rt.get("group") and rt.get("group") == lt.get("group"):
         reasons.append(f"same group ({rt['group']})")
