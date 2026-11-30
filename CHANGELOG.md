@@ -1,3 +1,7 @@
+## Version 1.2.7 - Bug Fixes
+
+Move user files to cfg folder, fix encode detection
+
 ## Version 1.2.6 - Major Bug Fixes
 
 Fixed media/encode type parsing for categories. Added config directory, "cfg" for the growing amount of user files. Description builder fixes
