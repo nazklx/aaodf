@@ -8,10 +8,11 @@ import threading
 import requests
 from pathlib import Path
 
-from .config import config
-from .core import find_videos, episode_videos, episode_info, extract_frames, human_size, pause
+from .config import MEDIA_TYPES, config
+from .core import (MOVIE_SUBTYPES, SUBTYPE_LABELS, TV_SUBTYPES, episode_info,
+                   extract_frames, find_videos, human_size, pause, pick_sources)
 from .media import (KIND_LABELS, MEDIA_EXTS, build_nfo, detect_kind,
-                    lookup_media, media_sources, media_tags, meta_description, normalize_hint)
+                    lookup_media, media_sources, media_tags, meta_description, normalize_hint, video_subtype)
 from .dupes import check_item, describe_local
 from .descriptions import video_description
 from .models import Job
@@ -79,15 +80,19 @@ def process_media_target(target: Path, kind: str) -> bool:
     return upload_release(job, mediainfo_text)
 
 def process_target(target: Path, media_type: str | None = None) -> bool:
-    kind = detect_kind(target, media_type or config.get("media_type", "auto"))
+    hint = normalize_hint(media_type or config.get("media_type", "auto"))
+    kind = detect_kind(target, hint)
     if kind is None:
         print(f"Skipping: no supported video, music, audiobook or book files found in: {target}")
         return False
     if kind != "video":
         return process_media_target(target, kind)
+    subtype = video_subtype(hint)
     print("Media type: video")
+    if subtype:
+        print(f"Video subtype: {SUBTYPE_LABELS[subtype]}")
     videos = find_videos(target)
-    sources = episode_videos(videos)
+    sources = pick_sources(videos, subtype, target if target.is_dir() else None)
     first = sources[0]
     multi = len(sources) > 1
 
@@ -106,7 +111,9 @@ def process_target(target: Path, media_type: str | None = None) -> bool:
         target=target, sources=sources, first=first, release=release, name=name,
         out_dir=out_dir, torrent_path=out_dir / f"{name}.torrent",
         nfo_path=out_dir / f"{name}.nfo",
-        tv_hint=any(episode_info(v) for v in videos),
+        tv_hint=(False if subtype in MOVIE_SUBTYPES else True if subtype in TV_SUBTYPES
+                 else any(episode_info(v) for v in videos)),
+        subtype=subtype,
     )
 
     torrent_thread = threading.Thread(target=build_torrent, args=(job,), daemon=True)
@@ -120,7 +127,7 @@ def process_target(target: Path, media_type: str | None = None) -> bool:
 
     print_torrent_details(job)
 
-    job.info = lookup_tmdb(job.release, tv_hint=job.tv_hint)
+    job.info = lookup_tmdb(job.release, tv_hint=job.tv_hint, subtype=subtype, names=[p.stem for p in sources])
     update_description(job, overview=video_description(job.info, job.release))
     print_description_block(job)
     print("Generating nfo")
@@ -181,7 +188,7 @@ def scan_download_directory(root: Path) -> list[Path] | None:
             skipped += 1
             print("    Skipping batch list: folder contains no supported media.")
             continue
-        local = describe_local(candidate, kind)
+        local = describe_local(candidate, kind, video_subtype(hint))
         try:
             result = check_item(local, None, cache)
         except (requests.RequestException, ValueError, RuntimeError) as exc:
@@ -267,8 +274,8 @@ def main() -> int:
         i = args.index("--type")
         media_type = args[i + 1].lower() if i + 1 < len(args) else ""
         del args[i:i + 2]
-        if media_type not in ("auto", "video", "music", "audiobook", "book"):
-            print("--type must be one of: auto, video, music, audiobook, book")
+        if media_type not in MEDIA_TYPES:
+            print("--type must be one of: " + ", ".join(MEDIA_TYPES))
             return 1
     if args and args[0] == "--scan":
         raw_directory = input("qBittorrent download directory to scan: ").strip().strip('"')
@@ -292,7 +299,7 @@ def main() -> int:
         return 0 if successes == len(selected) else 1
 
     if not args:
-        print(f"Usage: {sys.argv[0]} [--type auto|video|music|audiobook|book] <file or folder> | --scan")
+        print(f"Usage: {sys.argv[0]} [--type {"|".join(MEDIA_TYPES)}] <file or folder> | --scan")
         return 1
     target = Path(os.path.abspath(args[0]))
     if not target.exists():

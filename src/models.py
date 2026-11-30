@@ -61,6 +61,7 @@ class Job:
     preset: str = ""                # description builder preset in use, "" = standard generator
     tags: dict | None = None
     media_kind: str = "video"       # "video" | "music" | "audiobook" | "book"
+    subtype: str = ""               # video only: movie | moviepack | tv | anime | animemovie | animemoviepack
     meta: MediaMeta | None = None   # set for every kind except video
 
 @dataclass

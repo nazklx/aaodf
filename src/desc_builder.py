@@ -304,13 +304,15 @@ def context_from_job(job, links: list[str] | None = None) -> tuple[str, dict[str
     category = category_for_job(job)
     season_tag = ""
     if category in VIDEO:
+        from .core import ANIME_SUBTYPES, MOVIE_SUBTYPES
         from .parsers import mediainfo_tags, parse_tags, tv_numbers
         if job.tags is None:     # same recipe as tracker.compute_plan, which then reuses job.tags
             tags = parse_tags(job.release, job.first.stem)
             for key, value in mediainfo_tags(job.first).items():
                 tags[key] = tags.get(key) or value
             job.tags = tags
-        tv = tv_numbers(job.sources)
+        subtype = getattr(job, "subtype", "")
+        tv = None if subtype in MOVIE_SUBTYPES else tv_numbers(job.sources, subtype in ANIME_SUBTYPES)
         season_tag = tv[2] if tv else ""
     size = 0
     for path in job.sources:

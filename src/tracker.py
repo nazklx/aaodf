@@ -21,8 +21,8 @@ from .config import (
 )
 from .models import Job, Plan
 from .parsers import parse_tags, mediainfo_tags, tv_numbers, build_name, pick_type
-from .tmdb import tmdb_by_id, parse_release
-from .core import short_msg, human_size, pause
+from .tmdb import tmdb_by_id, parse_release, parse_pack_release
+from .core import ANIME_SUBTYPES, MOVIE_SUBTYPES, PACK_SUBTYPES, TV_SUBTYPES, short_msg, human_size, pause
 from .media import KIND_LABELS, SOURCE_LABELS, SOURCE_OF_KIND, build_media_name, media_tags
 from .descriptions import screenshots_section
 from .desc_builder import CREDIT_BBCODE, render_for_job, save_context
@@ -115,8 +115,11 @@ def update_description(job: Job, *, overview: str | None = None, links: list[str
     job.description, job.overview, job.links, job.auto_description = desc, new_overview, new_links, new_default
     save_context(job, new_links)
 
-def get_category_id(is_tv: bool, multi: bool, tags: dict) -> int:
+def get_category_id(is_tv: bool, multi: bool, tags: dict, subtype: str = "") -> int:
     """Pick the tracker category.
+
+    Anime subtypes have their own categories: 43 (episode), 61 (season / movie packs), 62 (movie).
+    A movie pack subtype is always a pack, even when only one file was found.
 
     WEB-DL takes precedence over other release tags; 2160p then wins over codec/source.
     Explicit x264/x265 title tags select encode categories ahead of BluRay, while full-disc
@@ -128,7 +131,12 @@ def get_category_id(is_tv: bool, multi: bool, tags: dict) -> int:
     remux = tags.get("remux", False)
     x264, x265 = video == "x264", video == "x265"
     h264, h265 = video in ("H.264", "AVC"), video in ("H.265", "HEVC")
+    multi = multi or subtype in PACK_SUBTYPES
 
+    if subtype in ANIME_SUBTYPES:
+        if subtype in PACK_SUBTYPES or (is_tv and (multi or tags.get("is_pack", False))):
+            return 61
+        return 43 if is_tv else 62
     if source == "WEB-DL":
         return 59 if is_tv else 58
     if resolution == "2160p":
@@ -276,6 +284,15 @@ def plan_problems(plan: Plan) -> list[str]:
         return ["Category id is not set - enter it in the upload form"]
     return []
 
+def pack_year_label(job: Job, info) -> int | str | None:
+    """Release year of a movie pack for its name: "1999-2003" when the files' years differ."""
+    years = sorted({y for p in job.sources if (y := parse_release(p.stem)[1])})
+    if not years:
+        years = [y for y in (parse_pack_release(job.release)[2], info.year) if y][:1]
+    if not years:
+        return None
+    return years[0] if years[0] == years[-1] else f"{years[0]}-{years[-1]}"
+
 def compute_plan(job: Job, mediainfo_text: str) -> Plan | None:
     from .tmdb import parse_release
     if not is_video(job.media_kind):
@@ -295,8 +312,15 @@ def compute_plan(job: Job, mediainfo_text: str) -> Plan | None:
         job.tags = tags
     tags = job.tags
 
-    tv = tv_numbers(job.sources)
-    is_tv = tv is not None or info.kind == "tv"
+    subtype = job.subtype
+    pack = subtype in PACK_SUBTYPES
+    tv = tv_numbers(job.sources, subtype in ANIME_SUBTYPES)
+    if subtype in MOVIE_SUBTYPES:       # a movie (pack) is never a season / episode, whatever its file names look like
+        tv, is_tv = None, False
+    elif subtype in TV_SUBTYPES:
+        is_tv = True
+    else:
+        is_tv = tv is not None or info.kind == "tv"
    # if is_tv and tv is None:
    #     print("This looks like TV but no SxxExx numbers were found in file names - skipping tracker upload.")
    #     return None
@@ -304,8 +328,11 @@ def compute_plan(job: Job, mediainfo_text: str) -> Plan | None:
         print(f"File types mismatch TMDB match ({info.label}) - skipping tracker upload.")
         return None
 
-    year = parse_release(job.release)[1] or info.year
-    name = clean_title(build_name(info.title, year, tv[2] if tv else None, tags))
+    if pack:
+        title, year = str(info.extra.get("pack_title") or info.title), pack_year_label(job, info)
+    else:
+        title, year = info.title, parse_release(job.release)[1] or info.year
+    name = clean_title(build_name(title, year, tv[2] if tv else None, tags))
     resolution = tags["resolution"] or "Other"
     type_key, type_known = pick_type(tags)
     multi = len(job.sources) > 1
@@ -313,7 +340,7 @@ def compute_plan(job: Job, mediainfo_text: str) -> Plan | None:
         "name": name,
         "description": job.description or name,
         "mediainfo": mediainfo_text,
-        "category_id": get_category_id(is_tv, multi, tags),
+        "category_id": get_category_id(is_tv, multi, tags, subtype),
         "type_id": TYPE_IDS[type_key],
         "resolution_id": RESOLUTION_IDS.get(resolution, RESOLUTION_IDS["Other"]),
         "tmdb": info.id,

@@ -115,7 +115,10 @@ RESOLUTION_IDS = {
     "576p": 6, "576i": 7, "480p": 8, "480i": 9, "Other": 10,
 }
 
-MEDIA_TYPES = ("auto", "video", "music", "audiobook", "book")
+# "video" auto-detects movie / TV; the subtypes after it force how a video release is handled
+# (keep in step with VIDEO_SUBTYPES in core.py).
+MEDIA_TYPES = ("auto", "video", "movie", "moviepack", "tv", "anime", "animemovie", "animemoviepack",
+               "music", "audiobook", "book")
 
 _PLACEHOLDER_SECRETS = {
     "",

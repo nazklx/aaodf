@@ -22,7 +22,7 @@ from pathlib import Path
 
 from src.config import load_config
 from src.dupes import check_item, describe_local
-from src.media import MEDIA_EXTS, detect_kind, normalize_hint
+from src.media import MEDIA_EXTS, detect_kind, normalize_hint, video_subtype
 from src.tracker import SearchCancelled
 
 log = logging.getLogger(__name__)
@@ -108,7 +108,8 @@ class ScanManager:
     def _check(candidate: Path, cancel: threading.Event, cache: dict) -> dict:
         is_dir = candidate.is_dir()
         # Uses the configured media_type (auto-detect by default); per-job overrides don't apply to scans.
-        media = detect_kind(candidate, normalize_hint(load_config().get("media_type", "auto")))
+        hint = normalize_hint(load_config().get("media_type", "auto"))
+        media = detect_kind(candidate, hint)
         item = {
             "path": str(candidate), "name": candidate.name, "kind": "folder" if is_dir else "file",
             "media": media, "query": "", "queries": [], "matches": [], "match_count": 0, "size": 0,
@@ -116,7 +117,7 @@ class ScanManager:
         # A folder with no supported media can't become a job, so don't spend a request on it.
         if is_dir and media is None:
             return {**item, "eligible": False, "status": "skipped", "size": path_size(candidate)}
-        local = describe_local(candidate, media)
+        local = describe_local(candidate, media, video_subtype(hint))
         result = check_item(local, cancel, cache)
         return {**item, **result, "eligible": True, "size": local.total_size}
 

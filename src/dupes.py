@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import load_config
-from .core import episode_info, episode_videos, find_videos, human_size
+from .core import ANIME_SUBTYPES, episode_info, find_videos, human_size, pick_sources
 from .media import (_split_release, file_class, media_sources, media_tags,
                     parse_book_release, parse_music_release)
 from .parsers import mediainfo_tags, parse_tags, pick_type
@@ -512,7 +512,7 @@ def _text_candidates(name: str, media: str) -> list[tuple[str, str, int | None]]
     return [c for c in dict.fromkeys(out) if c[1]]
 
 
-def describe_local(path: Path, media: str | None) -> LocalRelease:
+def describe_local(path: Path, media: str | None, subtype: str = "") -> LocalRelease:
     """Everything the matcher needs to know about a local file / folder."""
     path = Path(path)
     media = media or {"audio": "music", "book": "book"}.get(file_class(path) or "", "video")
@@ -523,14 +523,14 @@ def describe_local(path: Path, media: str | None) -> LocalRelease:
         local.title, local.year = split_video_name(name)
         try:
             videos = find_videos(path)
-            sources = episode_videos(videos)
+            sources = pick_sources(videos, subtype, path if path.is_dir() else None)
         except OSError:
             videos = sources = []
         local.first_video = sources[0] if sources else None
         local.files = len(videos)
         local.tags = parse_tags(path.name if path.is_dir() else name,
                                 *([local.first_video.stem] if local.first_video else []))
-        local.scope = _local_scope(name, sources)
+        local.scope = _local_scope(name, sources, subtype in ANIME_SUBTYPES)
         local.total_size, _, local.sizes = _tree_sizes(path, sources)
         return local
 
@@ -566,10 +566,10 @@ def describe_local(path: Path, media: str | None) -> LocalRelease:
     return local
 
 
-def _local_scope(name: str, sources: list[Path]) -> Scope:
+def _local_scope(name: str, sources: list[Path], anime: bool = False) -> Scope:
     """Scope from the files first (that is what gets uploaded), the name second."""
     named = parse_scope(name)
-    eps = {i for i in map(episode_info, sources) if i}
+    eps = {i for i in (episode_info(p, anime) for p in sources) if i}
     if not eps:
         return named
     seasons = frozenset(s for s, _ in eps)

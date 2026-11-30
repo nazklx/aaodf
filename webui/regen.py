@@ -8,7 +8,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from src.core import extract_frames, find_videos, episode_videos
+from src.config import config
+from src.core import extract_frames, find_videos, pick_sources
+from src.media import normalize_hint, video_subtype
 
 
 def main() -> int:
@@ -18,7 +20,9 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     out = Path(a.out)
-    sources = episode_videos(find_videos(Path(a.target)))
+    target = Path(a.target)
+    subtype = video_subtype(normalize_hint(config.get("media_type", "auto")))
+    sources = pick_sources(find_videos(target), subtype, target if target.is_dir() else None)
     if not sources:
         print("No videos found")
         return 1

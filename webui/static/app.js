@@ -173,55 +173,27 @@ function cfgDefaults() {
   const c = state.config || {};
   return {
     review: true, auto_upload: c.confirm_before_upload === false, anonymous_upload: !!c.anonymous_upload,
-    personal_release: !!c.personal_release, stream_optimized: !!c.stream_optimized,
-    free: Number(c.free) || 0, free_days: Number(c.free_days) || 0,
-    doubleup: c.doubleup ? 1 : 0, doubleup_days: Number(c.doubleup_days) || 0, featured: c.featured ? 1 : 0,
+    personal_release: !!c.personal_release,
     screenshot_count: "", category: "", save_path: "",
     media_type: c.media_type || "auto",
   };
 }
 
-const MEDIA_TYPES = [["auto", "Auto-detect"], ["video", "Video (TMDB)"], ["music", "Music (MusicBrainz)"],
-  ["audiobook", "Audiobook (Open Library)"], ["book", "Book (Open Library)"]];
+// Video subtypes: pick one to fix movie vs TV, to treat the folder as a pack, or as anime (own tracker categories).
+const VIDEO_SUBTYPES = [["movie", "Movie"], ["moviepack", "Movie / Pack"], ["tv", "TV"], ["anime", "Anime"],
+  ["animemovie", "Anime / Movie"], ["animemoviepack", "Anime / Movie / Pack"]];
+const MEDIA_TYPES = [["auto", "Auto-detect"], ["video", "Video (TMDB) – movie or TV, auto"],
+  ...VIDEO_SUBTYPES.map(([v, label]) => [v, "Video › " + label]),
+  ["music", "Music (MusicBrainz)"], ["audiobook", "Audiobook (Open Library)"], ["book", "Book (Open Library)"]];
+const mediaTypeLabel = (v) => (MEDIA_TYPES.find(([k]) => k === v) || [v, v])[1];
+// The job form's media type select: video subtypes are grouped under "Video".
+function mediaTypeOptions() {
+  const opt = ([v, label]) => h("option", { value: v }, label);
+  return [opt(["auto", "Auto-detect"]),
+    h("optgroup", { label: "Video (TMDB)" }, opt(["video", "Video – movie or TV, auto"]), ...VIDEO_SUBTYPES.map(opt)),
+    h("optgroup", { label: "Other" }, ...MEDIA_TYPES.slice(2 + VIDEO_SUBTYPES.length).map(opt))];
+}
 const FILE_ICONS = { video: "🎞 ", audio: "🎵 ", book: "📖 " };
-
-/* Free / double upload / featured controls, shared by the options panel and the pre-upload editor.
- * `m` is edited in place: free (0 = off, otherwise 1-100 %), free_days, doubleup (0/1),
- * doubleup_days (0 = never expires) and featured (0/1). */
-function promoControls(m) {
-  const box = (checked, onchange) => h("input", { type: "checkbox", checked: !!checked, onchange });
-  const num = (value, min, max, oninput) => h("input", { type: "number", min, max, step: 1, value: value || "", oninput });
-  const freeOn = box(m.free > 0, () => apply());
-  const freePct = num(m.free > 0 ? m.free : 100, 1, 100, () => apply());
-  const freeDays = num(m.free_days, 1, 3650, () => apply());
-  const dblOn = box(m.doubleup, () => apply());
-  const dblDays = num(m.doubleup_days, 1, 3650, () => apply());
-  const featOn = box(m.featured, () => apply());
-  const days = (el) => (el.value === "" ? 0 : Number(el.value));
-  function apply() {
-    m.free = freeOn.checked ? (freePct.value === "" ? NaN : Number(freePct.value)) : 0;
-    m.free_days = freeOn.checked ? days(freeDays) : 0;
-    m.doubleup = dblOn.checked ? 1 : 0;
-    m.doubleup_days = dblOn.checked ? days(dblDays) : 0;
-    m.featured = featOn.checked ? 1 : 0;
-    freePct.disabled = freeDays.disabled = !freeOn.checked;
-    dblDays.disabled = !dblOn.checked;
-  }
-  apply();
-  return h("div", { class: "promo" },
-    h("div", { class: "line" }, h("label", { class: "chk" }, freeOn, "Free"), freePct, "% for", freeDays, "days"),
-    h("div", { class: "line" }, h("label", { class: "chk" }, dblOn, "Double upload"), "for", dblDays, "days"),
-    h("div", { class: "line" }, h("label", { class: "chk" }, featOn, "Featured (sticky)")),
-    h("div", { class: "muted small" }, "Leave days blank for no expiry. The tracker ignores these unless your account is allowed to set them."));
-}
-
-// Throws a user-facing Error when the promotion values are out of range.
-function checkPromo(m) {
-  const whole = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
-  if (m.free !== 0 && !whole(m.free, 1, 100)) throw new Error("Free percentage must be a whole number from 1 to 100");
-  if (!whole(m.free_days, 0, 3650)) throw new Error("Free days must be a whole number from 0 to 3650");
-  if (!whole(m.doubleup_days, 0, 3650)) throw new Error("Double upload days must be a whole number from 0 to 3650");
-}
 
 // Blank screenshot count / category / target directory mean "use the Settings value".
 function optionsPanel(o) {
@@ -238,29 +210,27 @@ function optionsPanel(o) {
       oninput: (e) => { o[key] = e.target.value; } }),
     hint && h("div", { class: "muted small" }, hint));
   sync();
-  const typeSel = h("select", { onchange: (e) => { o.media_type = e.target.value; } },
-    MEDIA_TYPES.map(([v, label]) => h("option", { value: v }, label)));
+  const typeSel = h("select", { onchange: (e) => { o.media_type = e.target.value; } }, mediaTypeOptions());
   typeSel.value = o.media_type || "auto";
   return h("div", { class: "opts" },
-    chk("review", "Pause to review images before they are hosted", "Matches the CLI's ‘delete unwanted images’ pause"),
-    chk("auto_upload", "Upload to tracker without asking", "Skips the final confirmation"),
-    chk("anonymous_upload", "Anonymous upload"), chk("personal_release", "Personal release"), chk("stream_optimized", "Stream optimised"),
-    promoControls(o),
+    h("div", { class: "f" }, h("label", {}, "Media type"), typeSel,
+      h("div", { class: "muted small" }, "Auto-detect guesses from the files; a Video subtype fixes how it is matched, packed and categorised.")),
+    h("div", { class: "checks" },
+      chk("review", "Review images before hosting", "Matches the CLI's ‘delete unwanted images’ pause"),
+      chk("auto_upload", "Upload without asking", "Skips the final confirmation"),
+      chk("anonymous_upload", "Anonymous"), chk("personal_release", "Personal release")),
     note,
-    h("div", { class: "optfields" },
-      h("div", { class: "f" }, h("label", {}, "Media type"), typeSel,
-        h("div", { class: "muted small" }, "Auto-detect uses the file types. Music is matched on MusicBrainz, audiobooks and books on Open Library; the match link is sent to the tracker.")),
-      field("screenshot_count", "Screenshots per job (video)", `${c.screenshot_count ?? 18} (from Settings)`, null, "number"),
-      field("category", "qBittorrent category", client && client.category ? `${client.category} (from Settings)` : "none", client ? "qBittorrent only." : null, "text", { disabled: !client }),
-      field("save_path", "Target directory", defaultDir ? `${defaultDir} (from Settings)` : "client default", client ? "As seen by the download client." : null, "text", { disabled: !client }),
-      !client && h("div", { class: "muted small" }, "No download client is set in Settings, so category and target directory are ignored.")));
+    h("details", { class: "adv" }, h("summary", {}, "Advanced"),
+      h("div", { class: "optfields" },
+        field("screenshot_count", "Screenshots per job (video)", `${c.screenshot_count ?? 18} (from Settings)`, null, "number"),
+        field("category", "qBittorrent category", client && client.category ? `${client.category} (from Settings)` : "none", client ? "qBittorrent only." : null, "text", { disabled: !client }),
+        field("save_path", "Target directory", defaultDir ? `${defaultDir} (from Settings)` : "client default", client ? "As seen by the download client." : null, "text", { disabled: !client }),
+        !client && h("div", { class: "muted small" }, "No download client is set in Settings, so category and target directory are ignored."))));
 }
 
 function jobPayload(o) {
-  checkPromo(o);
   const p = {
-    review: o.review, auto_upload: o.auto_upload, anonymous_upload: o.anonymous_upload, personal_release: o.personal_release, stream_optimized: o.stream_optimized,
-    free: o.free, free_days: o.free_days, doubleup: !!o.doubleup, doubleup_days: o.doubleup_days, featured: !!o.featured,
+    review: o.review, auto_upload: o.auto_upload, anonymous_upload: o.anonymous_upload, personal_release: o.personal_release,
     media_type: o.media_type || "auto",
   };
   const n = String(o.screenshot_count ?? "").trim();
@@ -277,8 +247,9 @@ function jobPayload(o) {
 
 async function queueJobs(paths, o) {
   const r = await api("POST", "/api/jobs", { paths, options: jobPayload(o) });
-  toast(`Queued ${r.created.length}` + (r.skipped.length ? `, skipped ${r.skipped.length} already active` : ""));
-  switchTab("jobs");
+  // Stay on the current tab; the Jobs badge in the header shows what is running.
+  toast(`Queued ${r.created.length}` + (r.skipped.length ? `, skipped ${r.skipped.length} already active` : "") + " – see the Jobs tab");
+  refreshJobs().catch(() => {});
   return r;
 }
 
@@ -398,7 +369,7 @@ function drawTray() {
 
 function describe(p, i) {
   if (!i.ok) return `${p.split("/").pop()}: ${i.error}`;
-  const what = i.kind && i.kind !== "video" ? `${i.kind}, ${i.sources} file(s)` : `${i.sources} source video(s) of ${i.videos}${i.tv ? ", TV" : ""}`;
+  const what = i.kind && i.kind !== "video" ? `${i.kind}, ${i.sources} file(s)` : `${i.sources} source video(s) of ${i.videos}${i.subtype_label ? ", " + i.subtype_label : i.tv ? ", TV" : ""}`;
   return `${i.name} → ${what}; output ${i.out_dir}${i.output_exists ? " (exists, will be overwritten)" : ""}`;
 }
 
@@ -435,12 +406,13 @@ function buildDuplicates() {
   duplicatesUI.root.replaceChildren(
     h("div", { class: "panel" },
       h("h2", {}, "Find tracker duplicates"),
-      h("p", { class: "muted small" }, "Select a qBittorrent-style download directory. The scanner checks each immediate subfolder as one release and each top-level video, audio or ebook file individually; it does not descend into loose files or treat files inside folders separately. Media type is auto-detected unless a default is set in Settings. Every tracker result is compared with your item - title, season / episode / pack, resolution, source, codec, HDR, edition, ebook / audio format and file size - so another season, a different encode or a different format is not reported as a duplicate."),
+      h("p", { class: "muted small" }, "Pick a download directory; each subfolder and top-level media file is checked against the tracker."),
       h("div", { class: "row" }, duplicatesUI.path,
         h("button", { class: "btn", onclick: guard(openDirectoryPicker) }, "Browse"),
         duplicatesUI.scanBtn, duplicatesUI.cancelBtn),
-      h("div", { class: "muted small", style: "margin-top:8px" },
-        `Tracker searches are limited to ${limit} per minute (Settings → Tracker search rate limit), so big directories take a while; the scan keeps running if you switch tabs. A search error stops the scan, and items are only marked unmatched after a successful tracker response. Results are cached during a scan, so many episodes of one show cost one search.`)),
+      h("details", { class: "adv" }, h("summary", {}, "How scanning works"),
+        h("p", { class: "muted small" }, "The scanner checks each immediate subfolder as one release and each top-level video, audio or ebook file individually; it does not descend into loose files or treat files inside folders separately. Media type is auto-detected unless a default is set in Settings. Every tracker result is compared with your item - title, season / episode / pack, resolution, source, codec, HDR, edition, ebook / audio format and file size - so another season, a different encode or a different format is not reported as a duplicate."),
+        h("p", { class: "muted small" }, `Tracker searches are limited to ${limit} per minute (Settings → Tracker search rate limit), so big directories take a while; the scan keeps running if you switch tabs. A search error stops the scan, and items are only marked unmatched after a successful tracker response. Results are cached during a scan, so many episodes of one show cost one search.`))),
     h("div", { class: "spacer" }),
     h("div", { class: "panel" }, h("h2", {}, "Options for jobs added from this scan"), optionsPanel(getDupOpts())),
     h("div", { class: "spacer" }), duplicatesUI.summary, duplicatesUI.controls, duplicatesUI.results);
@@ -724,13 +696,10 @@ function jobLine(j) {
 
 function jobOverrides(j) {
   const o = j.options || {}, bits = [];
-  if (o.media_type && o.media_type !== "auto") bits.push(`type ${o.media_type}`);
+  if (o.media_type && o.media_type !== "auto") bits.push(`type ${mediaTypeLabel(o.media_type)}`);
   if (o.screenshot_count) bits.push(`${o.screenshot_count} screenshots`);
   if (o.category) bits.push(`category ${o.category}`);
   if (o.save_path) bits.push(`save to ${o.save_path}`);
-  if (o.free) bits.push(`free ${o.free}%` + (o.free_days ? ` for ${o.free_days}d` : ""));
-  if (o.doubleup) bits.push("double upload" + (o.doubleup_days ? ` for ${o.doubleup_days}d` : ""));
-  if (o.featured) bits.push("featured");
   return bits.join(" · ");
 }
 
@@ -762,7 +731,7 @@ function drawJobDetail(force) {
   }
   if (jobsUI.gallery) jobsUI.gallery.configure({ editable: reviewing || !isActive(j), onKeep: reviewing ? keepSelected(j.id) : null, busy: j.regenerating });
 
-  const sig = JSON.stringify([j.id, j.status, j.stage, j.regenerating, j.plan, j.error, j.link, j.media_kind, j.source_link, Math.floor(j.percent / 5)]);
+  const sig = JSON.stringify([j.id, j.status, j.stage, j.regenerating, j.plan, j.error, j.link, j.media_kind, j.subtype, j.source_link, Math.floor(j.percent / 5)]);
   const rerender = force || galleryChanged || sig !== jobsUI.sig || jobsUI.logJob !== j.id;
   if (rerender) {
     jobsUI.sig = sig;
@@ -866,12 +835,10 @@ function confirmControls(j) {
     whole("tmdb", "TMDB id"), whole("imdb", "IMDb id (blank = none)", true), whole("tvdb", "TVDB id (blank = none)", true),
     whole("season_number", "Season (0 = not sent)"), whole("episode_number", "Episode (0 = whole season)"),
     "source_url" in d && text("source_url", "Source link (MusicBrainz / Open Library)", "wide"),
-    h("div", { class: "wide row" }, flag("anonymous", "Anonymous"), flag("personal_release", "Personal release"), flag("stream", "Stream optimised"), flag("sd", "SD")),
-    h("div", { class: "wide" }, promoControls(d)),
+    h("div", { class: "wide row" }, flag("anonymous", "Anonymous"), flag("personal_release", "Personal release"), flag("sd", "SD")),
     description);
 
   const upload = guard(async () => {
-    checkPromo(d);
     if (!(d.category_id >= 1)) throw new Error("Enter a category id");
     if (!media && !(d.tmdb >= 1)) throw new Error("Enter the TMDB id (there was no automatic match)");
     for (const [k, label] of Object.entries(WHOLE_FIELDS)) {
@@ -1033,36 +1000,61 @@ const settingsLoad = guard(async () => {
     draw();
     return group;
   };
-  $("#tab-settings").replaceChildren(h("div", { class: "panel form" },
-    h("h2", {}, "Tracker and uploader settings"),
-    secret("announce_url", "Announce URL"), secret("tmdb_api_key", "TMDB API key"), secret("tracker_api_token", "Tracker API token"), secret("upload_endpoint", "Upload endpoint"),
-    field("tracker_search_endpoint", "Tracker search endpoint (optional)", "text", "Leave blank to derive the UNIT3D /api/torrents/filter endpoint from the upload endpoint."),
-    field("tracker_search_rate_limit", "Tracker search rate limit (requests per minute)", "number", "Used by duplicate scans; every page of results counts as one request. Default 30. Lower it if the tracker still answers 429 (the scan also backs off and retries by itself). Applies immediately, even to a scan in progress."),
-    bool("confirm_before_upload", "Confirm before upload"), bool("anonymous_upload", "Anonymous upload"), bool("personal_release", "Personal release"), bool("stream_optimized", "Stream optimised"),
-    field("group_separator", "Group separator"),
-    h("h2", {}, "Screenshot generation"),
-    field("screenshot_count", "Number of screenshots", "number", "Total screenshots generated per release. For TV packs, this is distributed across episodes. Can be overridden per batch when adding jobs."),
-    field("screenshot_start_seconds", "First screenshot time (seconds)", "number", "Used for single-video releases; e.g. 60 means 1:00."),
-    field("screenshot_interval_seconds", "Screenshot interval (seconds)", "number", "Used for single-video releases; e.g. 240 means every 4 minutes."),
-    h("h2", {}, "Music, audiobooks and books"),
-    h("p", { class: "muted small" }, "Music is matched on MusicBrainz and audiobooks / books on Open Library. The link of the match (MusicBrainz release or Open Library work) is put in the tracker description and can also be sent as its own upload field. Tracker ids are specific to your tracker: until the category and type ids are set (here, or in the pre-upload form) these uploads are blocked."),
-    select("media_type", "Default media type", MEDIA_TYPES, "Auto-detect uses the file types (an .m4b or a folder named ‘audiobook’ / ‘unabridged’ is an audiobook; other audio is music). Can be overridden per job."),
-    bool("musicbrainz_enabled", "Look up music on MusicBrainz"), bool("openlibrary_enabled", "Look up audiobooks and books on Open Library"),
-    bool("require_metadata_match", "Require a source link: with no match the upload waits until you enter one in the upload form"),
-    select("book_name_order", "Book / audiobook folder names", [["author_title", "Author - Title"], ["title_author", "Title - Author"]], "Only used when the files carry no usable tags."),
-    field("musicbrainz_link_field", "Upload form field for the MusicBrainz link (optional)", "text", "Blank = only in the description. Otherwise the link is also sent under this field name."),
-    field("openlibrary_link_field", "Upload form field for the Open Library link (optional)", "text", "Blank = only in the description."),
-    field("metadata_user_agent", "User-Agent for MusicBrainz / Open Library", "text", "Both services ask clients to identify themselves; add a contact, e.g. aaodf/1.0 ( you@example.com )."),
-    field("metadata_timeout_seconds", "Request timeout (seconds)", "number"),
-    field("musicbrainz_request_interval", "Seconds between MusicBrainz requests", "number", "MusicBrainz allows one request per second.", "any"),
-    field("openlibrary_request_interval", "Seconds between Open Library requests", "number", "", "any"),
-    field("musicbrainz_url", "MusicBrainz URL"), field("coverart_url", "Cover Art Archive URL"),
-    field("openlibrary_url", "Open Library URL"), field("openlibrary_covers_url", "Open Library covers URL"),
-    h("h2", {}, "Download client"),
-    h("p", { class: "muted small" }, "After a successful tracker upload, send the returned torrent URL to a download client. Disable this to download the .torrent into the generated output folder. Category and save path can be overridden per batch when adding jobs."),
-    clientFields,
-    h("div", { class: "muted small" }, "Secrets are never sent back to the browser. Run-as-user is not used by the web UI; jobs run as the user running the server."),
-    h("div", {}, h("button", { class: "btn primary", onclick: guard(save) }, "Save settings"))));
+  // Collapsible sections; which ones are open is remembered per browser (never needed for correctness).
+  const OPEN_KEY = "aaodf.settings.open";
+  let remembered = null;
+  try { remembered = JSON.parse(localStorage.getItem(OPEN_KEY) || "null"); } catch (_) { /* storage may be blocked */ }
+  const sections = [];
+  const section = (id, title, summary, open, ...kids) => {
+    const el = h("details", { class: "sec", open: remembered ? !!remembered[id] : open },
+      h("summary", {}, h("span", { class: "sec-title" }, title), summary && h("span", { class: "muted small" }, summary)),
+      h("div", { class: "sec-body" }, ...kids));
+    el.addEventListener("toggle", () => {
+      try { localStorage.setItem(OPEN_KEY, JSON.stringify(Object.fromEntries(sections.map(([k, d]) => [k, d.open])))); } catch (_) { /* ignore */ }
+    });
+    sections.push([id, el]);
+    return el;
+  };
+  const wide = (el) => { el.classList.add("wide"); return el; };
+  const setAll = (open) => sections.forEach(([, el]) => { el.open = open; });
+
+  const body = h("div", { class: "panel form settings" },
+    h("h2", {}, "Settings"),
+    h("div", { class: "row sec-tools" }, h("span", { class: "grow muted small" }, "Click a section to expand or collapse it."),
+      h("button", { class: "btn small", type: "button", onclick: () => setAll(true) }, "Expand all"),
+      h("button", { class: "btn small", type: "button", onclick: () => setAll(false) }, "Collapse all")),
+    section("tracker", "Tracker", "Announce URL, API token, endpoints", true,
+      secret("announce_url", "Announce URL"), secret("tmdb_api_key", "TMDB API key"), secret("tracker_api_token", "Tracker API token"), secret("upload_endpoint", "Upload endpoint"),
+      wide(field("tracker_search_endpoint", "Tracker search endpoint (optional)", "text", "Leave blank to derive the UNIT3D /api/torrents/filter endpoint from the upload endpoint.")),
+      wide(field("tracker_search_rate_limit", "Tracker search rate limit (requests per minute)", "number", "Used by duplicate scans; every page of results counts as one request. Default 30. Lower it if the tracker still answers 429 (the scan also backs off and retries by itself). Applies immediately, even to a scan in progress.")),
+      field("group_separator", "Group separator")),
+    section("uploads", "Uploads", "Confirmation, flags, default media type", true,
+      h("div", { class: "checks wide" }, bool("confirm_before_upload", "Confirm before upload"), bool("anonymous_upload", "Anonymous upload"), bool("personal_release", "Personal release")),
+      wide(select("media_type", "Default media type", MEDIA_TYPES, "Auto-detect uses the file types (an .m4b or a folder named ‘audiobook’ / ‘unabridged’ is an audiobook; other audio is music). Pick a Video subtype to force movie / TV / anime / pack handling. Can be overridden per job."))),
+    section("screenshots", "Screenshots", "Count and timing", false,
+      wide(field("screenshot_count", "Number of screenshots", "number", "Total screenshots generated per release. For TV, anime and movie packs this is distributed across all episodes / movies. Can be overridden per batch when adding jobs.")),
+      field("screenshot_start_seconds", "First screenshot time (seconds)", "number", "Used for single-video releases; e.g. 60 means 1:00."),
+      field("screenshot_interval_seconds", "Screenshot interval (seconds)", "number", "Used for single-video releases; e.g. 240 means every 4 minutes.")),
+    section("metadata", "Music, audiobooks and books", "MusicBrainz and Open Library lookups", false,
+      wide(h("p", { class: "muted small" }, "Music is matched on MusicBrainz and audiobooks / books on Open Library. The link of the match (MusicBrainz release or Open Library work) is put in the tracker description and can also be sent as its own upload field. Tracker ids are specific to your tracker: until the category and type ids are set (here, or in the pre-upload form) these uploads are blocked.")),
+      h("div", { class: "checks wide" }, bool("musicbrainz_enabled", "Look up music on MusicBrainz"), bool("openlibrary_enabled", "Look up audiobooks and books on Open Library"),
+        bool("require_metadata_match", "Require a source link: with no match the upload waits until you enter one in the upload form")),
+      select("book_name_order", "Book / audiobook folder names", [["author_title", "Author - Title"], ["title_author", "Title - Author"]], "Only used when the files carry no usable tags."),
+      field("metadata_timeout_seconds", "Request timeout (seconds)", "number"),
+      field("musicbrainz_link_field", "Upload form field for the MusicBrainz link (optional)", "text", "Blank = only in the description."),
+      field("openlibrary_link_field", "Upload form field for the Open Library link (optional)", "text", "Blank = only in the description."),
+      wide(field("metadata_user_agent", "User-Agent for MusicBrainz / Open Library", "text", "Both services ask clients to identify themselves; add a contact, e.g. aaodf/1.0 ( you@example.com ).")),
+      field("musicbrainz_request_interval", "Seconds between MusicBrainz requests", "number", "MusicBrainz allows one request per second.", "any"),
+      field("openlibrary_request_interval", "Seconds between Open Library requests", "number", "", "any"),
+      field("musicbrainz_url", "MusicBrainz URL"), field("coverart_url", "Cover Art Archive URL"),
+      field("openlibrary_url", "Open Library URL"), field("openlibrary_covers_url", "Open Library covers URL")),
+    section("client", "Download client", "Send the torrent to qBittorrent or Transmission after upload", false,
+      wide(h("p", { class: "muted small" }, "After a successful tracker upload, send the returned torrent URL to a download client. Disable this to download the .torrent into the generated output folder. Category and save path can be overridden per batch when adding jobs.")),
+      wide(clientFields)),
+    h("div", { class: "savebar" },
+      h("span", { class: "grow muted small" }, "Secrets are never sent back to the browser. Jobs run as the user running the server."),
+      h("button", { class: "btn primary", onclick: guard(save) }, "Save settings")));
+  $("#tab-settings").replaceChildren(body);
 });
 
 /* ---------------- tabs / boot ---------------- */

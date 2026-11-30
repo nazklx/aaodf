@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .config import config
-from .core import VIDEO_EXTS, find_videos, episode_videos, human_size
+from .core import VIDEO_EXTS, VIDEO_SUBTYPES, SUBTYPE_LABELS, find_videos, pick_sources, human_size
 from .descriptions import media_description
 from .models import Job, MediaMeta
 from .openlibrary import clean_isbn
@@ -22,6 +22,8 @@ AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".m4b", ".aac", ".ogg", ".opus", ".wav", 
 BOOK_EXTS = {".epub", ".pdf", ".mobi", ".azw", ".azw3", ".djvu", ".fb2"}
 MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS | BOOK_EXTS
 KINDS = ("video", "music", "audiobook", "book")
+# What can be picked as a job's media type: a kind, or one of the video subtypes (all of them are "video").
+HINTS = ("auto", "video") + VIDEO_SUBTYPES + ("music", "audiobook", "book")
 KIND_LABELS = {"video": "Video", "music": "Music", "audiobook": "Audiobook", "book": "Book"}
 SOURCE_OF_KIND = {"music": "musicbrainz", "audiobook": "openlibrary", "book": "openlibrary"}
 SOURCE_LABELS = {"musicbrainz": "MusicBrainz", "openlibrary": "Open Library"}
@@ -58,14 +60,20 @@ def _walk(target: Path, exts: set[str]) -> list[Path]:
 
 def normalize_hint(hint: object) -> str:
     value = str(hint or "auto").strip().lower()
-    return value if value in ("auto",) + KINDS else "auto"
+    return value if value in HINTS else "auto"
+
+def video_subtype(hint: object) -> str:
+    """"anime", "moviepack", ... when the hint names a video subtype, otherwise ""."""
+    value = normalize_hint(hint)
+    return value if value in VIDEO_SUBTYPES else ""
 
 def detect_kind(target: Path, hint: object = "auto") -> str | None:
     """Which kind of release `target` (file or folder) is, or None when it holds nothing supported.
 
-    `hint` forces a kind (video, music, audiobook, book); "auto" guesses from the files."""
+    `hint` forces a kind (video, music, audiobook, book) or a video subtype (movie, moviepack, tv,
+    anime, animemovie, animemoviepack - all of them "video"); "auto" guesses from the files."""
     hint = normalize_hint(hint)
-    if hint == "video":
+    if hint == "video" or hint in VIDEO_SUBTYPES:
         return "video" if find_videos(target) else None
     if hint in ("music", "audiobook"):
         return hint if _walk(target, AUDIO_EXTS) else None
@@ -80,10 +88,10 @@ def detect_kind(target: Path, hint: object = "auto") -> str | None:
         return "music"
     return "book" if _walk(target, BOOK_EXTS) else None
 
-def media_sources(target: Path, kind: str) -> list[Path]:
+def media_sources(target: Path, kind: str, subtype: str = "") -> list[Path]:
     """The files of a release, in the order they should be listed (first = main file)."""
     if kind == "video":
-        return episode_videos(find_videos(target))
+        return pick_sources(find_videos(target), subtype, target if target.is_dir() else None)
     if kind == "book":
         return sorted(_walk(target, BOOK_EXTS), key=lambda p: (-p.stat().st_size, natural_key(p)))
     return _walk(target, AUDIO_EXTS)

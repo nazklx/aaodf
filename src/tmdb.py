@@ -3,14 +3,23 @@ import re
 import requests
 from .config import TMDB_API_KEY, load_config
 from .models import TmdbInfo
-from .core import short_msg
+from .core import ANIME_SUBTYPES, MOVIE_SUBTYPES, PACK_SUBTYPES, TV_SUBTYPES, short_msg
 
 TMDB_API = "https://api.themoviedb.org/3"
 _SEASON_RE = re.compile(r"\bS\d{1,2}(?:E\d{1,3})?\b|\bSeason \d+\b|\bComplete Series\b", re.I)
 _STOP_RE = re.compile(r"\b(?:480|576|720|1080|2160)[pi]\b|\b4K\b|\bUHD\b|\b(?:BluRay|Blu-Ray|BDRip|BRRip|WEB-?DL|WEB-?Rip|HDTV|REMUX|DVDRip|HDRip)\b", re.I)
 _YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+# Where an anime title ends: " - 05", "E05", "2nd Season", "S2".
+_ANIME_CUT_RE = re.compile(
+    r"\s-\s\d{1,4}(?:v\d)?(?![A-Za-z0-9])|(?<![A-Za-z0-9])(?:EP?|Episode)\s?\d{1,4}(?![A-Za-z0-9])|"
+    r"\b\d{1,2}(?:st|nd|rd|th) Season\b|\bS\d{1,2}\b", re.I)
+_YEAR_RANGE_RE = re.compile(r"\b((?:19|20)\d{2})\s*[-\u2013~]\s*(?:19|20)?\d{2,4}\b")
+_PACK_WORD_RE = re.compile(
+    r"\b(?:complete|collection|trilogy|duology|quadrilogy|pentalogy|hexalogy|anthology|saga|box\s?set|"
+    r"pack|film series|movie series|movies|films)\b", re.I)
+_LEADING_NUMBER_RE = re.compile(r"^\d{1,3}\s*[-.)]?\s+")
 
-def parse_release(release: str) -> tuple[str, int | None, bool]:
+def parse_release(release: str, anime: bool = False) -> tuple[str, int | None, bool]:
     text = re.sub(r"[{\[].*?[}\]]", " ", release)
     text = re.sub(r"[._()]", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
@@ -22,6 +31,8 @@ def parse_release(release: str) -> tuple[str, int | None, bool]:
         cut = m.start()
     if m := _STOP_RE.search(text):
         cut = min(cut, m.start())
+    if anime and (m := _ANIME_CUT_RE.search(text)):
+        cut = min(cut, m.start())
     head = text[:cut].strip()
 
     year = None
@@ -30,6 +41,26 @@ def parse_release(release: str) -> tuple[str, int | None, bool]:
         year = int(years[-1].group())
         head = head[: years[-1].start()]
     return head.strip(" -") or text, year, is_tv
+
+def parse_pack_release(release: str) -> tuple[str, str, int | None]:
+    """(search title, display title, first year) of a movie pack folder name:
+    "The.Matrix.Trilogy.1999-2003.1080p.BluRay-GRP" -> ("The Matrix", "The Matrix Trilogy", 1999)."""
+    text = re.sub(r"[{\[].*?[}\]]", " ", release)
+    text = re.sub(r"[._()]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    year = None
+    if m := _YEAR_RANGE_RE.search(text):
+        year, text = int(m.group(1)), text[:m.start()] + " " + text[m.end():]
+    if m := _STOP_RE.search(text):
+        text = text[:m.start()]
+    if year is None and (years := [m for m in _YEAR_RE.finditer(text) if m.start() > 0]):
+        year, text = int(years[0].group()), text[:years[0].start()]
+    display = re.sub(r"\s+", " ", text).strip(" -") or release
+    search = re.sub(r"\s+", " ", _PACK_WORD_RE.sub(" ", display)).strip(" -") or display
+    return search, display, year
+
+def _tokens(text: str) -> set[str]:
+    return {t for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in ("the", "a", "an", "collection")}
 
 def tmdb_get(path: str, params: dict) -> dict:
     # Read the key per request so a key saved in the web UI works without restarting the server.
@@ -44,8 +75,9 @@ def tmdb_get(path: str, params: dict) -> dict:
     r.raise_for_status()
     return r.json()
 
-def tmdb_find(title: str, year: int | None, is_tv: bool) -> TmdbInfo | None:
-    for kind in (("tv", "movie") if is_tv else ("movie", "tv")):
+def tmdb_find(title: str, year: int | None, is_tv: bool, only: str | None = None) -> TmdbInfo | None:
+    """First TMDB match. `only` ("tv" / "movie") searches that type alone instead of falling back to the other."""
+    for kind in ((only,) if only else ("tv", "movie") if is_tv else ("movie", "tv")):
         params = {"query": title, "include_adult": "false"}
         if year:
             params["first_air_date_year" if kind == "tv" else "year"] = year
@@ -62,6 +94,45 @@ def tmdb_find(title: str, year: int | None, is_tv: bool) -> TmdbInfo | None:
             overview=(top.get("overview") or "").strip(),
         )
     return None
+
+def tmdb_find_collection(title: str) -> TmdbInfo | None:
+    """A TMDB movie collection whose name matches `title`, as its first movie (the tracker needs a
+    movie id) carrying the collection's name and overview. None when nothing convincing matches."""
+    results = tmdb_get("/search/collection", {"query": title, "include_adult": "false"}).get("results") or []
+    wanted = _tokens(title)
+    for top in results[:3]:
+        name = top.get("name") or ""
+        if not (_tokens(name) and _tokens(name) <= wanted):
+            continue
+        data = tmdb_get(f"/collection/{top['id']}", {})
+        parts = [p for p in data.get("parts") or [] if isinstance(p, dict) and p.get("id")]
+        if not parts:
+            continue
+        parts.sort(key=lambda p: (p.get("release_date") or "9999", p["id"]))
+        date = (parts[0].get("release_date") or "")[:4]
+        return TmdbInfo(
+            kind="movie", id=int(parts[0]["id"]), title=data.get("name") or name,
+            year=int(date) if date.isdigit() else None,
+            overview=(data.get("overview") or parts[0].get("overview") or "").strip())
+    return None
+
+def tmdb_find_pack(release: str, names: list[str], anime: bool) -> tuple[TmdbInfo | None, str]:
+    """TMDB match for a movie pack. The pack may be one series (matched as a collection) or unrelated
+    movies (matched through the file names, first file first). Returns (match, title to name the pack by)."""
+    search, display, year = parse_pack_release(release)
+    print(f'Searching TMDB for movie collection "{search}"...')
+    info = tmdb_find_collection(search)
+    if info:
+        return info, info.title
+    info = tmdb_find(search, year, False, only="movie")
+    if info:
+        return info, display
+    for name in names[:5]:
+        title, file_year, _ = parse_release(_LEADING_NUMBER_RE.sub("", name), anime=anime)
+        if title and (info := tmdb_find(title, file_year, False, only="movie")):
+            print(f'Matched through file name "{name}".')
+            return info, display
+    return None, display
 
 def tmdb_external_ids(info: TmdbInfo) -> None:
     data = tmdb_get(f"/{info.kind}/{info.id}/external_ids", {})
@@ -111,16 +182,25 @@ def tmdb_details(info: TmdbInfo) -> None:
             if isinstance(p, dict) and p.get("job") == "Director" and p.get("name"))),
     }
 
-def lookup_tmdb(release: str, tv_hint: bool = False) -> TmdbInfo | None:
+def lookup_tmdb(release: str, tv_hint: bool = False, subtype: str = "", names: list[str] | None = None) -> TmdbInfo | None:
+    """TMDB match for a release. `subtype` (see core.VIDEO_SUBTYPES) fixes movie vs TV and enables
+    anime title cleaning and movie packs; `names` are the pack's file names (stems)."""
     if not TMDB_API_KEY.strip():
         print("TMDB_API_KEY is empty - skipping description lookup.")
         return None
-    title, year, is_tv = parse_release(release)
-    is_tv = is_tv or tv_hint
-    query = f"{title} ({year})" if year else title
-    print(f'Searching TMDB for "{query}"...')
+    anime = subtype in ANIME_SUBTYPES
+    only = "tv" if subtype in TV_SUBTYPES else "movie" if subtype in MOVIE_SUBTYPES else None
+    title, year, is_tv = parse_release(release, anime=anime)
+    is_tv = (only == "tv") if only else (is_tv or tv_hint)
+    pack_title = ""
     try:
-        info = tmdb_find(title, year, is_tv)
+        if subtype in PACK_SUBTYPES:
+            query = release
+            info, pack_title = tmdb_find_pack(release, names or [], anime)
+        else:
+            query = f"{title} ({year})" if year else title
+            print(f'Searching TMDB for "{query}"...')
+            info = tmdb_find(title, year, is_tv, only=only)
     except (requests.RequestException, ValueError) as e:
         print(f"TMDB lookup failed: {short_msg(e)}")
         return None
@@ -136,6 +216,8 @@ def lookup_tmdb(release: str, tv_hint: bool = False) -> TmdbInfo | None:
         tmdb_details(info)
     except (requests.RequestException, ValueError) as e:
         print(f"Could not fetch additional TMDB details: {short_msg(e)}")
+    if pack_title:
+        info.extra["pack_title"] = pack_title
     if not info.overview:
         print("TMDB has no description for this title.")
     return info

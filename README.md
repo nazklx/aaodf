@@ -34,7 +34,6 @@ cd aaodf
 6. Have fun!
 
 #### Roadmap
-- Proper support for movie packs
 - Add Windows launcher
 - Add support for non-seedbox uploading (send tracker torrent to output folder/open, drag/drop, etc.)
 - Add support for combining releases

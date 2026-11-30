@@ -1,3 +1,7 @@
+## Version 1.2.11 - UI Updates & Fixes
+
+Cleaned up settings and got rid of some useless options that were being tested.
+
 ## Version 1.2.10 - Minor changes
 
 Updated run script to make pip installs verbose, get rid of requirements.txt, and remove other unnecessary code.

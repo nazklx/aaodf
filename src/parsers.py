@@ -53,6 +53,7 @@ _VIDEO_CANON = {
     "av1": "AV1", "vc1": "VC-1",
     "mpeg2": "MPEG-2", "vp9": "VP9", "xvid": "XviD", "divx": "DivX",
 }
+_LEADING_GROUP_RE = re.compile(r"^\[([^\]\[]{1,32})\]")
 _GROUP_RE = re.compile(r"(?<!WEB)(?<!Blu)(?<!BD)-([A-Za-z0-9]+)$", re.I)
 _SEASON_RE = re.compile(r"\bS\d{1,2}(?:E\d{1,3})?\b|\bSeason \d+\b|\bComplete Series\b", re.I)
 _STOP_RE = re.compile(r"\b(?:480|576|720|1080|2160)[pi]\b|\b4K\b|\bUHD\b|\b(?:BR[ ._-]?DISK|BD(?:[ ._-]?DISK|ISO|MV|50|25)?|BluRay|Blu-Ray|BDRip|BRRip|WEB-?DL|WEB-?Rip|HDTV|REMUX|DVDRip|HDRip)\b", re.I)
@@ -188,6 +189,20 @@ def parse_tags(*names: str) -> dict:
             tags["hdr"] = parse_hdr(tail)
         if tags["group"] is None and (m := _GROUP_RE.search(raw.strip())):
             tags["group"] = m.group(1)
+        if raw.lstrip().startswith("["):
+            # Fansub style "[Group] Show - 05 [1080p][HEVC]": the group leads and the technical tags sit
+            # in brackets that were blanked out above. Only fills what is still missing.
+            if tags["group"] is None and (m := _LEADING_GROUP_RE.match(raw.strip())):
+                tags["group"] = m.group(1)
+            flat = re.sub(r"[\[\]{}()]", " ", raw)
+            if tags["resolution"] is None and (res := _RESOLUTION_RE.search(flat)):
+                tags["resolution"] = res.group(1).lower()
+            if tags["source"] is None:
+                tags["source"] = next((label for rx, label in _SOURCES if rx.search(flat)), None)
+            if not tags["remux"] and _REMUX_RE.search(flat):
+                tags["remux"] = True
+            if tags["video"] is None and (m := _VIDEO_RE.search(flat)):
+                tags["video"] = _VIDEO_CANON[re.sub(r"[ ._-]", "", m.group(1)).lower()]
     return tags
 
 def _resolution_from_dims(width: int, height: int, interlaced: bool) -> str:
@@ -271,8 +286,10 @@ def mediainfo_tags(video: Path) -> dict:
         found["hdr"] = " ".join(hdr)
     return found
 
-def tv_numbers(sources: list[Path]) -> tuple[int, int, str] | None:
-    infos = [i for i in map(episode_info, sources) if i]
+def tv_numbers(sources: list[Path], anime: bool = False) -> tuple[int, int, str] | None:
+    """(season, episode, "S01E05") of a single episode, (season, 0, "S01") of a season pack. With
+    `anime`, "Show - 05" style names count as episodes too (season from the name / folder, else 1)."""
+    infos = [i for i in (episode_info(p, anime) for p in sources) if i]
     if not infos:
         return None
     if len(sources) == 1:

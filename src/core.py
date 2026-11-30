@@ -13,22 +13,83 @@ from .config import get_screenshot_settings
 VIDEO_EXTS = {".mkv", ".mp4"}
 FRAME_WORKERS = 4
 
+# Video subtypes chosen when a job is added. Anime and packs have no SxxExx numbering to rely on.
+VIDEO_SUBTYPES = ("movie", "moviepack", "tv", "anime", "animemovie", "animemoviepack")
+SUBTYPE_LABELS = {
+    "movie": "Movie", "moviepack": "Movie / Pack", "tv": "TV", "anime": "Anime",
+    "animemovie": "Anime / Movie", "animemoviepack": "Anime / Movie / Pack",
+}
+MOVIE_SUBTYPES = frozenset({"movie", "moviepack", "animemovie", "animemoviepack"})
+PACK_SUBTYPES = frozenset({"moviepack", "animemoviepack"})
+TV_SUBTYPES = frozenset({"tv", "anime"})
+ANIME_SUBTYPES = frozenset({"anime", "animemovie", "animemoviepack"})
+
 _EPISODE_RE = re.compile(r"(?<![A-Za-z0-9])S(\d{1,3})[ ._-]?E(\d{1,4})(?![0-9])", re.I)
 _SAMPLE_RE = re.compile(r"(?:^|[._\- ])samples?(?:[._\- ]|$)", re.I)
+# Bonus material that must not eat screenshots or be mistaken for an episode / movie of a pack.
+_EXTRA_RE = re.compile(
+    r"(?:^|[\s._\-\[(])(?:NCOP|NCED|creditless|clean[ ._-]?(?:opening|ending)|trailers?|teasers?|PVs?|"
+    r"promos?|previews?|featurettes?|extras?|bonus|menus?|behind[ ._-]the[ ._-]scenes|interviews?|"
+    r"making[ ._-]of|deleted[ ._-]scenes?)(?:$|[\s._\-\])])", re.I)
+_BRACKETS_RE = re.compile(r"[\[{(][^\]})]*[\]})]")
+_NO_EPISODE = {480, 576, 720, 1080, 2160, 4320}
+# Anime numbering, most to least specific: "E05" / "EP05" / "Episode 5", "Show - 05", "[05]", "Show 05".
+_ANIME_EP_RES = (
+    re.compile(r"(?<![A-Za-z0-9])(?:EP?|Episode)[ ._-]?(\d{1,4})(?:v\d)?(?![A-Za-z0-9])", re.I),
+    re.compile(r"[ ._]-[ ._]+(\d{1,4})(?:v\d)?(?![A-Za-z0-9])"),
+)
+_ANIME_BRACKET_EP_RE = re.compile(r"\[(\d{1,3})(?:v\d)?\]")
+_ANIME_TRAILING_EP_RE = re.compile(r"[ ._](\d{1,4})(?:v\d)?$")
+_SEASON_HINT_RES = (
+    re.compile(r"(?<![A-Za-z0-9])S(\d{1,2})(?![A-Za-z0-9])", re.I),
+    re.compile(r"Season[ ._]?(\d{1,2})", re.I),
+    re.compile(r"(\d{1,2})(?:st|nd|rd|th)[ ._]Season", re.I),
+)
+_YEAR_IN_NAME_RE = re.compile(r"(?<![A-Za-z0-9])((?:19|20)\d{2})(?![A-Za-z0-9])")
 
 def err(msg: str) -> None:
     print(msg, file=sys.stderr)
 
-def episode_info(p: Path) -> tuple[int, int] | None:
+def _plausible_episode(n: int) -> bool:
+    return n > 0 and n not in _NO_EPISODE and not (1900 <= n <= 2099)
+
+def anime_episode(p: Path) -> int | None:
+    """Episode number of an anime file name without SxxExx: "[Group] Show - 05 (1080p).mkv" -> 5."""
+    stem = p.stem
+    text = _BRACKETS_RE.sub(" ", stem)
+    for rx in _ANIME_EP_RES:
+        for m in reversed(list(rx.finditer(text))):
+            if _plausible_episode(int(m.group(1))):
+                return int(m.group(1))
+    for m in reversed(list(_ANIME_BRACKET_EP_RE.finditer(stem))):
+        if _plausible_episode(int(m.group(1))):
+            return int(m.group(1))
+    if (m := _ANIME_TRAILING_EP_RE.search(text.strip())) and _plausible_episode(int(m.group(1))):
+        return int(m.group(1))
+    return None
+
+def season_hint(p: Path) -> int | None:
+    """Season from the file name or its two parent folders ("Season 2", "S02", "2nd Season")."""
+    for text in (p.stem, p.parent.name, p.parent.parent.name):
+        for rx in _SEASON_HINT_RES:
+            if m := rx.search(text):
+                return int(m.group(1))
+    return None
+
+def episode_info(p: Path, anime: bool = False) -> tuple[int, int] | None:
     m = _EPISODE_RE.search(p.name)
-    return (int(m.group(1)), int(m.group(2))) if m else None
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    if anime and (n := anime_episode(p)):
+        return season_hint(p) or 1, n
+    return None
 
 def episode_label(p: Path) -> str:
     info = episode_info(p)
     return f"S{info[0]:02d}E{info[1]:02d}" if info else short_name(p, 24)
 
-def _episode_sort_key(p: Path) -> tuple:
-    info = episode_info(p)
+def _episode_sort_key(p: Path, anime: bool = False) -> tuple:
+    info = episode_info(p, anime)
     if info is None:
         return (1, 0, 0, str(p).lower())
     season, episode = info
@@ -44,10 +105,56 @@ def find_videos(target: Path) -> list[Path]:
         return sorted(files, key=lambda p: (-p.stat().st_size, str(p).lower()))
     return sorted(files, key=_episode_sort_key)
 
-def episode_videos(videos: list[Path]) -> list[Path]:
-    marked = [v for v in videos if episode_info(v)]
-    regular = [v for v in marked if episode_info(v)[0] != 0]
+def episode_videos(videos: list[Path], anime: bool = False) -> list[Path]:
+    marked = [v for v in videos if episode_info(v, anime)]
+    regular = [v for v in marked if episode_info(v, anime)[0] != 0]
     return regular or marked or videos[:1]
+
+def _natural_key(p: Path) -> list:
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(p.with_suffix("")).lower())]
+
+def _file_size(p: Path) -> int:
+    try:
+        return p.stat().st_size
+    except OSError:
+        return 0
+
+def pick_sources(videos: list[Path], subtype: str = "", root: Path | None = None) -> list[Path]:
+    """The video files of a release that are uploaded and get screenshots, main file first.
+
+    Without a subtype this is the classic behaviour (SxxExx episodes, otherwise the biggest file).
+    With one: movie / anime movie = the biggest file; TV and anime = every episode (anime numbered
+    by "Show - 05" style names too); movie packs = every movie, in numbering order when the names
+    have a number, release-year order when all of them have a year, otherwise by name."""
+    if not subtype:
+        return episode_videos(videos)
+    if len(videos) <= 1:
+        return list(videos)
+
+    def is_extra(p: Path) -> bool:
+        try:
+            parts = p.relative_to(root).parts if root else (p.parent.name, p.name)
+        except ValueError:
+            parts = (p.parent.name, p.name)
+        return any(_EXTRA_RE.search(part) for part in parts)
+
+    main = [v for v in videos if not is_extra(v)] or list(videos)
+    if subtype in ("movie", "animemovie"):
+        return [max(main, key=lambda p: (_file_size(p), str(p)))]
+    anime = subtype in ANIME_SUBTYPES
+    if subtype in PACK_SUBTYPES:
+        numbered = [episode_info(v, True) for v in main]
+        if all(numbered):
+            return sorted(main, key=lambda p: (episode_info(p, True), _natural_key(p)))
+        years = [_YEAR_IN_NAME_RE.search(_BRACKETS_RE.sub(" ", v.stem)) or _YEAR_IN_NAME_RE.search(v.stem) for v in main]
+        if all(years):
+            return sorted(main, key=lambda p: (int((_YEAR_IN_NAME_RE.search(_BRACKETS_RE.sub(" ", p.stem))
+                                                    or _YEAR_IN_NAME_RE.search(p.stem)).group(1)), _natural_key(p)))
+        return sorted(main, key=_natural_key)
+    # tv / anime
+    if not any(episode_info(v, anime) for v in main):
+        return sorted(main, key=_natural_key)
+    return sorted(episode_videos(main, anime), key=lambda p: _episode_sort_key(p, anime))
 
 def video_duration(video: Path) -> float | None:
     try:
@@ -115,6 +222,8 @@ def plan_episode_frames(videos: list[Path], workers: int, frame_count: int) -> l
     with ThreadPoolExecutor(max_workers=workers) as pool:
         durations = list(pool.map(video_duration, videos))
     usable = [(v, d) for v, d in zip(videos, durations) if d and d > 60]
+    if not usable:      # a pack of very short files still gets frames, spread over all of them
+        usable = [(v, d) for v, d in zip(videos, durations) if d and d > 2]
     n = len(usable)
     if n == 0:
         return []
@@ -160,7 +269,7 @@ def extract_frames(videos: list[Path], name: str, out_dir: Path, jitter: bool = 
             out = out_dir / f"{name}_frame_{i + 1:02d}.png"
             jobs.append((i + 1, video, ts, out, f"{episode_label(video)} at {ts}s"))
         episodes = len({job[1] for job in jobs})
-        print(f"Extracting {len(jobs)} random keyframes across {episodes} of {len(videos)} episodes ({workers} at a time)...")
+        print(f"Extracting {len(jobs)} random keyframes across {episodes} of {len(videos)} video files ({workers} at a time)...")
 
     ok_count = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:

@@ -20,8 +20,8 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 from src.config import MEDIA_TYPES, load_config
-from src.core import find_videos, episode_videos, episode_info
-from src.media import detect_kind, media_sources, normalize_hint
+from src.core import MOVIE_SUBTYPES, SUBTYPE_LABELS, TV_SUBTYPES, episode_info, find_videos, pick_sources
+from src.media import detect_kind, media_sources, normalize_hint, video_subtype
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "output"
@@ -93,7 +93,8 @@ def clean_options(raw: dict) -> dict:
     """Validate per-job options sent by the browser. Raises ValueError with a user-facing message.
 
     screenshot_count: overrides the setting for this job only.
-    media_type: auto / video / music / audiobook / book for this job only (overrides the setting).
+    media_type: auto / video / movie / moviepack / tv / anime / animemovie / animemoviepack / music /
+    audiobook / book for this job only (overrides the setting).
     free / free_days / doubleup / doubleup_days / featured: promotion flags for this job's upload.
     category / save_path: override the download client's qBittorrent category / save path
     (Transmission: save_path becomes its download directory) for this job only.
@@ -132,7 +133,8 @@ def inspect_target(target: Path, hint: object = "auto") -> dict:
     hint = normalize_hint(hint)
     kind = detect_kind(target, hint)
     if kind is None:
-        what = "supported media files (video, music, audiobook or book)" if hint == "auto" else f"{hint} files"
+        what = ("supported media files (video, music, audiobook or book)" if hint == "auto"
+                else "video files" if hint == "video" or hint in SUBTYPE_LABELS else f"{hint} files")
         return {"ok": False, "error": f"No {what} found"}
     if kind != "video":
         sources = media_sources(target, kind)
@@ -143,8 +145,9 @@ def inspect_target(target: Path, hint: object = "auto") -> dict:
             "release": release, "name": release, "out_dir": out_dir,
             "output_exists": (OUTPUT / out_dir).exists(), "tv": False,
         }
+    subtype = video_subtype(hint)
     videos = find_videos(target)
-    sources = episode_videos(videos)
+    sources = pick_sources(videos, subtype, target if target.is_dir() else None)
     first = sources[0]
     multi = len(sources) > 1
     release = target.name if target.is_dir() else first.stem
@@ -160,7 +163,9 @@ def inspect_target(target: Path, hint: object = "auto") -> dict:
         "name": name,
         "out_dir": out_dir,
         "output_exists": (OUTPUT / out_dir).exists(),
-        "tv": any(episode_info(v) for v in videos),
+        "tv": False if subtype in MOVIE_SUBTYPES else True if subtype in TV_SUBTYPES else any(episode_info(v) for v in videos),
+        "subtype": subtype,
+        "subtype_label": SUBTYPE_LABELS.get(subtype, ""),
     }
 
 
@@ -180,6 +185,7 @@ class Job:
     out_dir: str | None = None
     link: str | None = None
     media_kind: str = ""                 # video / music / audiobook / book, as reported by the CLI
+    subtype: str = ""                    # video subtype label (Anime, Movie / Pack ...), as reported by the CLI
     source_link: str | None = None       # MusicBrainz / Open Library link that goes to the tracker
     uploaded: bool = False
     error: str | None = None
@@ -585,6 +591,9 @@ class JobManager:
             job.plan_fields = parsed if isinstance(parsed, dict) else {}
         elif s.startswith("Media type:"):
             job.media_kind = s.split(":", 1)[1].strip()
+            changed = True
+        elif s.startswith("Video subtype:"):
+            job.subtype = s.split(":", 1)[1].strip()
             changed = True
         elif s.startswith("Source link:") and not getattr(job, "_collecting", False):   # the plan summary has a line like it
             job.source_link = s.split(":", 1)[1].strip()
