@@ -1,7 +1,7 @@
 from __future__ import annotations
 import re
 import requests
-from .config import TMDB_API_KEY
+from .config import TMDB_API_KEY, load_config
 from .models import TmdbInfo
 from .core import short_msg
 
@@ -32,7 +32,8 @@ def parse_release(release: str) -> tuple[str, int | None, bool]:
     return head.strip(" -") or text, year, is_tv
 
 def tmdb_get(path: str, params: dict) -> dict:
-    key = TMDB_API_KEY.strip()
+    # Read the key per request so a key saved in the web UI works without restarting the server.
+    key = str(load_config().get("tmdb_api_key") or TMDB_API_KEY or "").strip()
     headers = {"Accept": "application/json"}
     params = dict(params)
     if key.count(".") == 2:
@@ -70,7 +71,8 @@ def tmdb_external_ids(info: TmdbInfo) -> None:
 
 def tmdb_details(info: TmdbInfo) -> None:
     """Fetch the detail fields used by the description customizer."""
-    data = tmdb_get(f"/{info.kind}/{info.id}", {})
+    data = tmdb_get(f"/{info.kind}/{info.id}", {"append_to_response": "credits"})
+    credits = data.get("credits") if isinstance(data.get("credits"), dict) else {}
     runtime = data.get("runtime")
     if not runtime:
         runtimes = data.get("episode_run_time") or []
@@ -99,6 +101,14 @@ def tmdb_details(info: TmdbInfo) -> None:
         "number_of_episodes": data.get("number_of_episodes"),
         "homepage": data.get("homepage") or "",
         "poster_url": f"https://image.tmdb.org/t/p/w500{data['poster_path']}" if data.get("poster_path") else "",
+        # Used by the description builder (not by the field-based generator).
+        "original_title": (data.get("original_title") or data.get("original_name") or "").strip(),
+        "rating": data.get("vote_average") or 0,
+        "votes": data.get("vote_count") or 0,
+        "cast": [p.get("name") for p in (credits.get("cast") or [])[:10] if isinstance(p, dict) and p.get("name")],
+        "directors": list(dict.fromkeys(
+            p.get("name") for p in (credits.get("crew") or [])
+            if isinstance(p, dict) and p.get("job") == "Director" and p.get("name"))),
     }
 
 def lookup_tmdb(release: str, tv_hint: bool = False) -> TmdbInfo | None:

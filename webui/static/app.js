@@ -854,8 +854,12 @@ function confirmControls(j) {
   // Every field is shown whatever the media type (video, music, audiobook, book): ids that do not
   // apply stay at 0 and are simply not sent. Only the source link is specific to music / books.
   const media = !!pf.media_kind && pf.media_kind !== "video";
-  const description = h("div", { class: "f wide" }, h("label", {}, "Description"),
-    h("textarea", { rows: 8, value: d.description ?? "", oninput: (e) => { d.description = e.target.value; } }));
+  const descriptionBox = h("textarea", { rows: 8, value: d.description ?? "", oninput: (e) => { d.description = e.target.value; } });
+  const description = h("div", { class: "f wide" },
+    h("div", { class: "row" }, h("label", { class: "grow" }, "Description"),
+      h("button", { class: "btn small", type: "button", title: "Fill the description from a saved preset, using this upload's data",
+        onclick: () => window.DescBuilder?.openForJob(j, (text) => { d.description = text; descriptionBox.value = text; }) }, "Description builder…")),
+    descriptionBox);
   const form = h("div", { class: "editform" },
     text("name", "Name", "wide"),
     pick("category_id", "Category", ch.categories || []), pick("type_id", "Type", ch.types || []), pick("resolution_id", "Resolution", ch.resolutions || []),
@@ -1046,7 +1050,7 @@ const settingsLoad = guard(async () => {
     bool("musicbrainz_enabled", "Look up music on MusicBrainz"), bool("openlibrary_enabled", "Look up audiobooks and books on Open Library"),
     bool("require_metadata_match", "Require a source link: with no match the upload waits until you enter one in the upload form"),
     h("h2", {}, "Generated description"),
-    h("p", { class: "muted small" }, "Choose which available provider details appear in new torrent descriptions. Recommended fields are enabled by default; missing API fields are skipped automatically."),
+    h("p", { class: "muted small" }, "Choose which available provider details appear in new torrent descriptions. Recommended fields are enabled by default; missing API fields are skipped automatically. For full control of the layout, use the Builder tab: a preset chosen there replaces these checkboxes for its category."),
     h("div", { class: "description-customizer" },
       descriptionGroup("video", "Video · TMDB"),
       descriptionGroup("music", "Music · MusicBrainz"),
@@ -1075,10 +1079,11 @@ const settingsLoad = guard(async () => {
 function switchTab(tab) {
   state.tab = tab;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  for (const t of ["files", "jobs", "duplicates", "library", "settings"]) $("#tab-" + t).hidden = t !== tab;
+  for (const t of ["files", "jobs", "duplicates", "library", "builder", "settings"]) $("#tab-" + t).hidden = t !== tab;
   if (tab === "jobs") { drawJobsToolbar(); drawJobsList(); drawJobDetail(true); refreshJobs(); }
   if (tab === "duplicates") buildDuplicates();
   if (tab === "library") libLoad();
+  if (tab === "builder") window.DescBuilder?.show();
   if (tab === "settings") settingsLoad();
 }
 document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));

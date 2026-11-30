@@ -21,6 +21,7 @@ from src.config import (
     save_config,
 )
 from src.media import file_class
+from .builder import register as register_builder
 from .jobs import ACTIVE, OUTPUT, ROOT, STATE_DIR, JobManager, clean_options, clean_plan_edits, inspect_target
 from .scanner import ScanBusy, ScanManager, ScanTooLarge, path_size
 
@@ -559,6 +560,7 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
     def tools():
         return jsonify({t: bool(shutil.which(t)) for t in ("ffmpeg", "ffprobe", "mediainfo")})
 
+    register_builder(app, manager)
     return app
 
 

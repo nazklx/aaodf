@@ -57,6 +57,8 @@ class Job:
     overview: str = ""
     links: list[str] = field(default_factory=list)
     description: str = ""
+    auto_description: str = ""      # the last automatically generated description (to tell edits apart)
+    preset: str = ""                # description builder preset in use, "" = standard generator
     tags: dict | None = None
     media_kind: str = "video"       # "video" | "music" | "audiobook" | "book"
     meta: MediaMeta | None = None   # set for every kind except video

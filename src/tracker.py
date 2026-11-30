@@ -25,6 +25,7 @@ from .tmdb import tmdb_by_id, parse_release
 from .core import short_msg, human_size, pause
 from .media import KIND_LABELS, SOURCE_LABELS, SOURCE_OF_KIND, build_media_name, media_tags
 from .descriptions import screenshots_section
+from .desc_builder import CREDIT_BBCODE, render_for_job, save_context
 
 try:
     import termios, tty
@@ -76,15 +77,32 @@ def is_video(kind: str) -> bool:
 
 def compose_description(overview: str, links: list[str]) -> str:
     screenshot_block = screenshots_section(links)
-    return "\n\n".join(p for p in (overview, screenshot_block, "[center][size=12]Uploaded using [url=https://github.com/nazklx/aaodf]Breakadawn's Uploader Tool[/url][/size][/center]") if p)
+    return "\n\n".join(p for p in (overview, screenshot_block, CREDIT_BBCODE) if p)
+
+def default_description(job: Job, overview: str, links: list[str]) -> str:
+    """The automatic description: the preset assigned to this category in the description builder, or
+    (no preset, or the preset failed) the standard field-based one."""
+    try:
+        built = render_for_job(job, links)
+    except Exception as exc:     # noqa: BLE001 - a broken preset must never block an upload
+        print(f"Description builder failed ({short_msg(exc)}) - using the standard description.")
+        built = None
+    if built:
+        text, preset = built
+        if job.preset != preset:
+            job.preset = preset
+            print(f"Description builder preset: {preset}")
+        return text
+    job.preset = ""
+    return compose_description(overview, links)
 
 def update_description(job: Job, *, overview: str | None = None, links: list[str] | None = None) -> None:
     new_overview = job.overview if overview is None else overview
     new_links = job.links if links is None else links
-    old_default = compose_description(job.overview, job.links)
+    new_default = default_description(job, new_overview, new_links)
     desc = job.description
-    if desc in ("", old_default):
-        desc = compose_description(new_overview, new_links)
+    if desc in ("", job.auto_description):
+        desc = new_default
     else:
         for label, old, new in (
             ("image links", "\n".join(job.links), "\n".join(new_links)),
@@ -94,7 +112,8 @@ def update_description(job: Job, *, overview: str | None = None, links: list[str
                 continue
             if old and old in desc:
                 desc = desc.replace(old, new, 1)
-    job.description, job.overview, job.links = desc, new_overview, new_links
+    job.description, job.overview, job.links, job.auto_description = desc, new_overview, new_links, new_default
+    save_context(job, new_links)
 
 def get_category_id(is_tv: bool, multi: bool, tags: dict) -> int:
     """Pick the tracker category.
@@ -1026,6 +1045,9 @@ def host_screenshots(job: Job) -> bool:
 
 def print_description_block(job: Job) -> None:
     print()
+    if job.preset:
+        print(job.description)
+        return
     if job.overview:
         print(job.overview)
         print()
