@@ -733,6 +733,53 @@ _MOVIE_NFO = """[center][b]{{release_name}}[/b]
 
 {{credit}}"""
 
+_TV_NFO = """[center][b]{{release_name}}[/b]
+{{poster}}[/center]
+
+[code]
+============================================================
+ {{title_year}}{{#if season_tag}} {{season_tag}}{{/if}}
+============================================================
+
+ Source .....: {{source}}
+ Resolution .: {{resolution}}
+ Video ......: {{video_codec}}
+ HDR ........: {{hdr}}
+ Audio ......: {{audio}}
+ Edition ....: {{edition}}
+ Size .......: {{total_size}}
+ Files ......: {{file_count}}
+ Group ......: {{group}}
+
+ Genre ......: {{genres|wrap:60|hang:15}}
+ Status .....: {{status}}
+ Seasons ....: {{seasons}}
+ Episodes ...: {{episodes}}
+ Runtime ....: {{runtime}}
+ Rating .....: {{rating}}
+ Language ...: {{language}}
+ Country ....: {{countries|wrap:60|hang:15}}
+ Network ....: {{networks|wrap:60|hang:15}}
+ Created by .: {{creators|wrap:60|hang:15}}
+ Cast .......: {{cast|wrap:60|hang:15}}
+ TVDB .......: {{tvdb_url}}
+ IMDb .......: {{imdb_url}}
+ TMDB .......: {{tmdb_url}}
+{{#if overview}}
+
+ SYNOPSIS
+ --------
+{{overview|wrap:70|indent:1}}
+{{/if}}
+============================================================
+[/code]
+{{#if screenshots}}
+
+[center]{{screenshots}}[/center]
+{{/if}}
+
+{{credit}}"""
+
 _MUSIC_ALBUM = """[center]
 {{cover}}
 [size=24][b]{{#if creator}}{{creator}} - {{/if}}{{title}}[/b][/size]
@@ -764,6 +811,40 @@ _MUSIC_ALBUM = """[center]
 
 {{credit}}"""
 
+_MUSIC_NFO = """[center][b]{{release_name}}[/b]
+{{cover}}[/center]
+
+[code]
+============================================================
+ {{#if creator}}{{creator}} - {{/if}}{{title}}
+============================================================
+
+ Artist .....: {{creator|wrap:60|hang:15}}
+ Album ......: {{title|wrap:60|hang:15}}
+ Year .......: {{year}}
+ Genre ......: {{genres|wrap:60|hang:15}}
+ Label ......: {{label|wrap:60|hang:15}}
+ Country ....: {{country}}
+ Type .......: {{release_type}}
+ Format .....: {{format}}
+ File format : {{file_format}}
+ Barcode ....: {{barcode}}
+ Tracks .....: {{track_count}}
+ Files ......: {{file_count}}
+ Size .......: {{total_size}}
+ MusicBrainz : {{source_url}}
+============================================================
+[/code]
+{{#if tracklist}}
+
+[b]Tracklist[/b]
+[code]
+{{tracklist}}
+[/code]
+{{/if}}
+
+{{credit}}"""
+
 _AUDIOBOOK = """[center]
 {{cover}}
 [size=24][b]{{title}}[/b][/size]
@@ -787,6 +868,35 @@ _AUDIOBOOK = """[center]
 [b]Size:[/b] {{total_size}}
 
 [b]Open Library:[/b] {{source_url}}
+
+{{credit}}"""
+
+_AUDIOBOOK_NFO = """[center][b]{{release_name}}[/b]
+{{cover}}[/center]
+
+[code]
+============================================================
+ {{title_year}}
+============================================================
+
+ Author .....: {{creator|wrap:60|hang:15}}
+ Narrator ...: {{narrator|wrap:60|hang:15}}
+ Publisher ..: {{publisher|wrap:60|hang:15}}
+ ISBN .......: {{isbn}}
+ Language ...: {{language}}
+ Subjects ...: {{subjects|wrap:60|hang:15}}
+ Format .....: {{file_format}}
+ Files ......: {{file_count}}
+ Size .......: {{total_size}}
+ OpenLibrary : {{source_url}}
+{{#if overview}}
+
+ DESCRIPTION
+ -----------
+{{overview|wrap:70|indent:1}}
+{{/if}}
+============================================================
+[/code]
 
 {{credit}}"""
 
@@ -815,13 +925,47 @@ _BOOK = """[center]
 
 {{credit}}"""
 
+_BOOK_NFO = """[center][b]{{release_name}}[/b]
+{{cover}}[/center]
+
+[code]
+============================================================
+ {{title_year}}
+============================================================
+
+ Author .....: {{creator|wrap:60|hang:15}}
+ Publisher ..: {{publisher|wrap:60|hang:15}}
+ ISBN .......: {{isbn}}
+ Pages ......: {{pages}}
+ Editions ...: {{edition_count}}
+ Language ...: {{language}}
+ Subjects ...: {{subjects|wrap:60|hang:15}}
+ Format .....: {{file_format}}
+ Files ......: {{file_count}}
+ Size .......: {{total_size}}
+ OpenLibrary : {{source_url}}
+{{#if overview}}
+
+ DESCRIPTION
+ -----------
+{{overview|wrap:70|indent:1}}
+{{/if}}
+============================================================
+[/code]
+
+{{credit}}"""
+
 _BUILTIN = [
     ("builtin-movie-classic", "Classic", "movie", _MOVIE_CLASSIC),
     ("builtin-movie-nfo", "Scene / NFO style", "movie", _MOVIE_NFO),
     ("builtin-tv-classic", "Classic", "tv", _TV_CLASSIC),
+    ("builtin-tv-nfo", "Scene / NFO style", "tv", _TV_NFO),
     ("builtin-music-album", "Album", "music", _MUSIC_ALBUM),
+    ("builtin-music-nfo", "Scene / NFO style", "music", _MUSIC_NFO),
     ("builtin-audiobook-classic", "Classic", "audiobook", _AUDIOBOOK),
+    ("builtin-audiobook-nfo", "Scene / NFO style", "audiobook", _AUDIOBOOK_NFO),
     ("builtin-book-classic", "Classic", "book", _BOOK),
+    ("builtin-book-nfo", "Scene / NFO style", "book", _BOOK_NFO),
 ]
 
 _lock = threading.RLock()

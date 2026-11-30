@@ -199,7 +199,14 @@
   function edit(fn) {
     const ta = B.el.template, s = ta.selectionStart, e = ta.selectionEnd;
     const { text, from, to } = fn(ta.value.slice(s, e));
-    ta.setRangeText(text, s, e, "end");
+    const expected = ta.value.slice(0, s) + text + ta.value.slice(e);
+    ta.focus();
+    ta.setSelectionRange(s, e);
+    // insertText participates in the browser's native undo history; setRangeText does not.
+    if (typeof document.execCommand !== "function" || !document.execCommand("insertText", false, text)
+        && ta.value !== expected) {
+      ta.setRangeText(text, s, e, "end");
+    }
     if (from != null) ta.setSelectionRange(s + from, s + to);
     ta.focus();
     onTemplateInput();
