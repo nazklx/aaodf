@@ -1,6 +1,6 @@
 ## Version 1.2.5 - Description Builders
 
-Add Description builder, make presets for each media type. 
+Add Description builder, create presets for each media type. Made example descriptions for each category and a scene/nfo style preset for Movies (to be extended to all categories). Variables pulled from various APIs at the moment which is pretty clean, but I'd like to bring in data from the mediainfo as well to be even more accurate and informative. 
 
 ## Version 1.2 — Updates & Improvements
 
