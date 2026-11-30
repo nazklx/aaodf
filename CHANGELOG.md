@@ -1,3 +1,7 @@
+## Version 1.2.10 - Minor changes
+
+Updated run script to make pip installs verbose, get rid of requirements.txt, and remove other unnecessary code.
+
 ## Version 1.2.9 - Minor changes to settings
 
 Fixed some of the padding around headings and removed obsolete settings
