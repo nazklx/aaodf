@@ -118,12 +118,9 @@ def update_description(job: Job, *, overview: str | None = None, links: list[str
 def get_category_id(is_tv: bool, multi: bool, tags: dict) -> int:
     """Pick the tracker category.
 
-    Order matters. An explicit "x264" / "x265" in the release name means the release is an
-    encode, so it goes to the x264 / x265 category even when the name also says BluRay or WEB
-    ("BluRay x264" -> x264). Without that tag, the source decides: BluRay -> BluRay, WEB-DL /
-    WEBRip -> WEB. Plain "H.264" / "H.265" / "HEVC" only decide the category when no source
-    is known, because mediainfo reports them for every WEB-DL and BluRay and they don't say
-    which one it is.
+    WEB-DL takes precedence over other release tags; 2160p then wins over codec/source.
+    Explicit x264/x265 title tags select encode categories ahead of BluRay, while full-disc
+    and BDRip/BRRip markers keep their disc/encode meaning.
     """
     resolution = tags.get("resolution") or ""
     source = tags.get("source") or ""
@@ -132,18 +129,24 @@ def get_category_id(is_tv: bool, multi: bool, tags: dict) -> int:
     x264, x265 = video == "x264", video == "x265"
     h264, h265 = video in ("H.264", "AVC"), video in ("H.265", "HEVC")
 
+    if source == "WEB-DL":
+        return 59 if is_tv else 58
+    if resolution == "2160p":
+        return 22 if is_tv else 10
     if is_tv:
         if multi or tags.get("is_pack", False):
             return 28
-        if resolution == "2160p":
-            return 22
         if resolution in ("480p", "480i", "576p", "576i"):
             return 21
+        if remux or source in ("BluRay-Full", "Full Disc"):
+            return 23
         if x264:
             return 30
         if x265:
             return 31
-        if source in ("BluRay", "BDRip", "BRRip"):
+        if source in ("BDRip", "BRRip"):
+            return 31 if h265 else 30
+        if source == "BluRay":
             return 23
         if source in ("DVD", "DVDRip"):
             return 25
@@ -159,8 +162,6 @@ def get_category_id(is_tv: bool, multi: bool, tags: dict) -> int:
     else:
         if multi or tags.get("is_pack", False):
             return 17
-        if resolution == "2160p":
-            return 10
         if resolution in ("480p", "480i", "576p", "576i"):
             return 9
         if remux or source in ("BluRay-Full", "Full Disc"):
@@ -169,7 +170,9 @@ def get_category_id(is_tv: bool, multi: bool, tags: dict) -> int:
             return 18
         if x265:
             return 19
-        if source in ("BluRay", "BDRip", "BRRip"):
+        if source in ("BDRip", "BRRip"):
+            return 19 if h265 else 18
+        if source == "BluRay":
             return 11
         if source == "DVD":
             return 14

@@ -5,10 +5,13 @@ import os
 from pathlib import Path
 
 # config.json is the checked-in, credential-free default profile. The web UI writes
-# user values to config.user.json, which is ignored by git.
+# user values to cfg/config.user.json.
 # AAODF_CONFIG lets the web UI run a job with per-job overrides.
-CONFIG_TEMPLATE_FILE = Path(__file__).resolve().parent.parent / "config.json"
-CONFIG_FILE = Path(os.environ.get("AAODF_CONFIG") or "config.user.json")
+ROOT = Path(__file__).resolve().parent.parent
+CFG_DIR = ROOT / "cfg"
+CONFIG_TEMPLATE_FILE = ROOT / "config.json"
+CONFIG_FILE = Path(os.environ["AAODF_CONFIG"]) if os.environ.get("AAODF_CONFIG") else CFG_DIR / "config.user.json"
+LEGACY_CONFIG_FILE = ROOT / "config.user.json"
 
 DESCRIPTION_FIELD_DEFAULTS = {
     "video": {
@@ -156,6 +159,20 @@ def _write_config_file(path: Path, data: dict, mode: int = 0o600) -> None:
     tmp.replace(path)
 
 
+def _migrate_user_config_location() -> None:
+    """Move the old root-level user config into cfg without replacing an existing config."""
+    if os.environ.get("AAODF_CONFIG") or CONFIG_FILE.exists() or not LEGACY_CONFIG_FILE.is_file():
+        return
+    try:
+        CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(LEGACY_CONFIG_FILE, CONFIG_FILE)
+        CONFIG_FILE.chmod(0o600)
+    except FileNotFoundError:                 # another process may have moved it first
+        pass
+    except OSError:
+        pass                                  # load_config still reads the legacy file below
+
+
 def _clean_legacy_example(data: dict) -> dict:
     cleaned = copy.deepcopy(data)
     for key in ("announce_url", "tmdb_api_key", "tracker_api_token", "upload_endpoint"):
@@ -213,7 +230,10 @@ def save_config(data: dict) -> None:
 
 def load_config() -> dict:
     base = _base_config()
+    _migrate_user_config_location()
     data = _read_json_object(CONFIG_FILE)
+    if data is None and not os.environ.get("AAODF_CONFIG"):
+        data = _read_json_object(LEGACY_CONFIG_FILE)
     if data is None:
         data = _migrate_legacy_config() or {}
     config = copy.deepcopy(base)

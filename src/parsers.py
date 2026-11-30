@@ -14,9 +14,10 @@ _REMUX_RE = re.compile(_L + r"remux" + _R, re.I)
 _SOURCES = [
     (re.compile(_L + r"web[ ._-]?dl" + _R, re.I), "WEB-DL"),
     (re.compile(_L + r"web[ ._-]?rip" + _R, re.I), "WEBRip"),
-    (re.compile(_L + r"blu[ ._-]?ray" + _R, re.I), "BluRay"),
+    (re.compile(_L + r"(?:br[ ._-]?disk|bd(?:[ ._-]?disk|iso|mv|50|25)?)" + _R, re.I), "BluRay-Full"),
     (re.compile(_L + r"bd[ ._-]?rip" + _R, re.I), "BDRip"),
     (re.compile(_L + r"br[ ._-]?rip" + _R, re.I), "BRRip"),
+    (re.compile(_L + r"blu[ ._-]?ray" + _R, re.I), "BluRay"),
     (re.compile(_L + r"hdtv" + _R, re.I), "HDTV"),
     (re.compile(_L + r"dvd[ ._-]?rip" + _R, re.I), "DVDRip"),
     (re.compile(_L + r"hd[ ._-]?rip" + _R, re.I), "HDRip"),
@@ -42,18 +43,19 @@ _AUDIO_CANON = {
     "OPUS": "Opus", "MP3": "MP3",
 }
 _VIDEO_RE = re.compile(
-    _L + r"(H[ ._-]?26[45]|x26[45]|HEVC|AVC|AV1|VC[ ._-]?1|MPEG[ ._-]?2|VP9|XviD|DivX)" + _R,
+    _L + r"(H[ ._-]?26[45]|x26[45]|26[45]|HEVC|AVC|AV1|VC[ ._-]?1|MPEG[ ._-]?2|VP9|XviD|DivX)" + _R,
     re.I,
 )
 _ENCODER_RE = re.compile(_L + r"(x26[45])" + _R, re.I)
 _VIDEO_CANON = {
-    "h265": "H.265", "h264": "H.264", "x265": "x265", "x264": "x264",
-    "hevc": "HEVC", "avc": "AVC", "av1": "AV1", "vc1": "VC-1",
+    "h265": "x265", "h264": "x264", "265": "x265", "264": "x264",
+    "x265": "x265", "x264": "x264", "hevc": "x265", "avc": "x264",
+    "av1": "AV1", "vc1": "VC-1",
     "mpeg2": "MPEG-2", "vp9": "VP9", "xvid": "XviD", "divx": "DivX",
 }
 _GROUP_RE = re.compile(r"(?<!WEB)(?<!Blu)(?<!BD)-([A-Za-z0-9]+)$", re.I)
 _SEASON_RE = re.compile(r"\bS\d{1,2}(?:E\d{1,3})?\b|\bSeason \d+\b|\bComplete Series\b", re.I)
-_STOP_RE = re.compile(r"\b(?:480|576|720|1080|2160)[pi]\b|\b4K\b|\bUHD\b|\b(?:BluRay|Blu-Ray|BDRip|BRRip|WEB-?DL|WEB-?Rip|HDTV|REMUX|DVDRip|HDRip)\b", re.I)
+_STOP_RE = re.compile(r"\b(?:480|576|720|1080|2160)[pi]\b|\b4K\b|\bUHD\b|\b(?:BR[ ._-]?DISK|BD(?:[ ._-]?DISK|ISO|MV|50|25)?|BluRay|Blu-Ray|BDRip|BRRip|WEB-?DL|WEB-?Rip|HDTV|REMUX|DVDRip|HDRip)\b", re.I)
 _YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
 
 def _format_audio(m: re.Match) -> str:
@@ -164,12 +166,11 @@ def parse_tags(*names: str) -> dict:
         text = re.sub(r"[{\[].*?[}\]]", " ", raw)
         res = _RESOLUTION_RE.search(text)
         src = next(((m, label) for rx, label in _SOURCES if (m := rx.search(text))), None)
-        if tags["resolution"] is None:
-            if res:
-                tags["resolution"] = res.group(1).lower()
-            elif _4K_RE.search(text):
-                tags["resolution"] = "2160p"
-        if tags["source"] is None and src:
+        if _4K_RE.search(text):
+            tags["resolution"] = "2160p"
+        elif tags["resolution"] is None and res:
+            tags["resolution"] = res.group(1).lower()
+        if src and (tags["source"] is None or src[1] == "WEB-DL"):
             tags["source"] = src[1]
         if _REMUX_RE.search(text):
             tags["remux"] = True
@@ -177,7 +178,7 @@ def parse_tags(*names: str) -> dict:
         tail = text[min(starts):] if starts else text
         if tags["audio"] is None and (m := _AUDIO_RE.search(tail)):
             tags["audio"] = _format_audio(m)
-        if tags["video"] is None and (m := _VIDEO_RE.search(tail)):
+        if tags["video"] is None and (m := _VIDEO_RE.search(text)):
             tags["video"] = _VIDEO_CANON[re.sub(r"[ ._-]", "", m.group(1)).lower()]
         if tags["video"] is None and (m := _ENCODER_RE.search(text)):
             # "Movie.2020.x264.1080p.BluRay-GRP": the encoder tag sits before the resolution/source,
@@ -295,6 +296,13 @@ def build_name(title: str, year: int | None, season_tag: str | None, tags: dict)
     return re.sub(r"\s+", " ", name).strip()
 
 def pick_type(tags: dict) -> tuple[str, bool]:
+    source = tags.get("source")
+    if source == "WEB-DL":
+        return "webdl", True
+    if source == "BluRay-Full":
+        return "disc", True
+    if source in ("BDRip", "BRRip"):
+        return "encode", True
     if tags["remux"]:
         return "remux", True
     known = {"WEB-DL": "webdl", "WEBRip": "webrip", "HDTV": "hdtv",

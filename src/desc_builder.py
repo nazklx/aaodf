@@ -15,7 +15,7 @@ Tracker / scene conventions the engine follows on its own:
 * Output is linted for the usual problems (unbalanced tags, http images, local paths, NFO blocks wider
   than 80 columns, oversized descriptions).
 
-Presets live in description_presets.user.json (override the location with AAODF_PRESETS). Built-in
+Presets live in cfg/description_preset.user.json (override the location with AAODF_PRESETS). Built-in
 presets are read-only; users copy them. Which preset is used for new uploads is stored per category
 ("assignments"); with no assignment the original field-based description generator is used.
 """
@@ -34,7 +34,9 @@ from pathlib import Path
 from .models import MediaMeta, TmdbInfo
 
 ROOT = Path(__file__).resolve().parent.parent
-PRESET_FILE = Path(os.environ.get("AAODF_PRESETS") or ROOT / "description_presets.user.json")
+PRESET_FILE = (Path(os.environ["AAODF_PRESETS"]) if os.environ.get("AAODF_PRESETS")
+               else ROOT / "cfg" / "description_preset.user.json")
+LEGACY_PRESET_FILES = (ROOT / "description_presets.user.json", ROOT / "description_preset.user.json")
 CONTEXT_FILE = "description_context.json"
 
 CREDIT_BBCODE = ("[center][size=12]Uploaded using [url=https://github.com/nazklx/aaodf]"
@@ -977,8 +979,9 @@ def builtin_presets() -> list[dict]:
 
 
 def _read_store() -> dict:
+    path = _preset_read_path()
     try:
-        data = json.loads(PRESET_FILE.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
     if not isinstance(data, dict):
@@ -996,6 +999,24 @@ def _write_store(store: dict) -> None:
     tmp = PRESET_FILE.with_name(f"{PRESET_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(store, indent=2, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, PRESET_FILE)
+
+
+def _preset_read_path() -> Path:
+    """Move a legacy root-level preset file into cfg, preserving it if a move is blocked."""
+    if os.environ.get("AAODF_PRESETS") or PRESET_FILE.exists():
+        return PRESET_FILE
+    for legacy in LEGACY_PRESET_FILES:
+        if not legacy.is_file():
+            continue
+        try:
+            PRESET_FILE.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(legacy, PRESET_FILE)
+            return PRESET_FILE
+        except FileNotFoundError:              # another process may have moved it first
+            return PRESET_FILE
+        except OSError:
+            return legacy
+    return PRESET_FILE
 
 
 def _public(preset: dict) -> dict:
