@@ -35,7 +35,8 @@ STR_KEYS = ("group_separator", "run_as_user", "tracker_search_endpoint", "metada
 URL_KEYS = ("musicbrainz_url", "coverart_url", "openlibrary_url", "openlibrary_covers_url")
 LINK_FIELD_KEYS = ("musicbrainz_link_field", "openlibrary_link_field")
 ENUM_KEYS = {"media_type": MEDIA_TYPES, "book_name_order": ("author_title", "title_author")}
-NUM_KEYS = ("screenshot_count", "screenshot_start_seconds", "screenshot_interval_seconds", "tracker_search_rate_limit",
+NUM_KEYS = ("screenshot_count", "movie_screenshot_count", "screenshot_start_seconds",
+            "screenshot_interval_seconds", "tracker_search_rate_limit",
             "media_resolution_id", "metadata_timeout_seconds")
 FLOAT_KEYS = {"musicbrainz_request_interval": (1.0, 60.0), "openlibrary_request_interval": (0.0, 60.0)}
 _LINK_FIELD_RE = re.compile(r"^[A-Za-z0-9_.\-\[\]]{0,64}$")
@@ -418,6 +419,7 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
                 cfg[k] = str(body[k]).strip()
         limits = {
             "screenshot_count": (1, 200),
+            "movie_screenshot_count": (1, 20),
             "screenshot_start_seconds": (0, 86400),
             "screenshot_interval_seconds": (1, 86400),
             "tracker_search_rate_limit": (1, 600),

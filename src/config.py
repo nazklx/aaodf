@@ -97,6 +97,7 @@ DEFAULT_CONFIG = {
     "openlibrary_link_field": "",
 
     "screenshot_count": 18,
+    "movie_screenshot_count": 2,
     "screenshot_start_seconds": 60,
     "screenshot_interval_seconds": 240
 }
@@ -285,3 +286,14 @@ def get_screenshot_settings() -> tuple[int, int, int]:
         setting("screenshot_start_seconds", 60, 0),
         setting("screenshot_interval_seconds", 240, 1),
     )
+
+def get_movie_screenshot_count() -> int:
+    """Screenshot count for each movie (including movies in packs), separate from other video."""
+    value = load_config().get("movie_screenshot_count", 2)
+    if isinstance(value, bool):
+        return 2
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 2
+    return parsed if 1 <= parsed <= 20 else 2

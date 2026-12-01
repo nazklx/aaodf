@@ -55,10 +55,13 @@ def _sample_release_parts(category: str, release: str) -> dict:
 
 
 def _lookup_video(category: str, query: str, release: str) -> tuple[str, dict]:
-    from src.tmdb import parse_release, tmdb_by_id, tmdb_details, tmdb_external_ids, tmdb_find
+    from src.tmdb import (parse_release, tmdb_by_id, tmdb_details, tmdb_external_ids,
+                          tmdb_find, tmdb_find_pack)
     if not has_configured_secret(load_config().get("tmdb_api_key")):
         raise LookupFailed("Set your TMDB API key in Settings first.")
-    kind = "tv" if category == "tv" else "movie"
+    kind = "tv" if category in ("tv", "anime") else "movie"
+    pack = category in db.PACK_CATEGORIES
+    anime = category in ("anime", "animemovie", "animemoviepack")
     if re.fullmatch(r"\d{1,9}", query):
         try:
             info = tmdb_by_id(kind, int(query))
@@ -67,10 +70,17 @@ def _lookup_video(category: str, query: str, release: str) -> tuple[str, dict]:
                 raise LookupFailed(f"TMDB has no {kind} with id {query}.") from None
             raise
     else:
-        title, year, _ = parse_release(query)
-        info = tmdb_find(title, year, kind == "tv")
+        if pack:
+            info, pack_title = tmdb_find_pack(query, [], anime)
+            if info:
+                info.extra["pack_title"] = pack_title
+        else:
+            title, year, _ = parse_release(query, anime=anime)
+            info = tmdb_find(title, year, kind == "tv", only=kind)
         if info is None:
-            raise LookupFailed(f'No TMDB match for "{title}"' + (f" ({year})." if year else "."))
+            label = title if not pack else query
+            year_suffix = f" ({year})" if not pack and year else ""
+            raise LookupFailed(f'No TMDB match for "{label}"{year_suffix}.')
         for step in (tmdb_external_ids, tmdb_details):      # optional extras: keep going without them
             try:
                 step(info)
@@ -78,8 +88,18 @@ def _lookup_video(category: str, query: str, release: str) -> tuple[str, dict]:
                 pass
     parts = _sample_release_parts(category, release or ("" if re.fullmatch(r"\d+", query) else query))
     name = release or db.sample_context(category)["release_name"]
+    extra = {}
+    if pack:
+        sample = db.sample_context(category)
+        movie_files = [line.split(". ", 1)[1] for line in sample["movie_filenames"].splitlines()
+                       if ". " in line]
+        links = parts["links"]
+        extra = {
+            "movie_files": movie_files,
+            "movie_screenshots": {i: links[i * 2:(i + 1) * 2] for i in range(len(movie_files))},
+        }
     ctx = db.build_context(category, info=info, release=name, total_size=SAMPLE_SIZE,
-                           season_tag="S01" if info.kind == "tv" else "", **parts)
+                           season_tag="S01" if info.kind == "tv" else "", **parts, **extra)
     return f"{info.label} - TMDB {info.kind} {info.id}", ctx
 
 

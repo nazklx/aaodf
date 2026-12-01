@@ -17,7 +17,7 @@ from .dupes import check_item, describe_local
 from .descriptions import video_description
 from .models import Job, TmdbInfo
 from .prompts import ask_media_type, ask_tmdb, parse_tmdb_link
-from .tmdb import lookup_tmdb, parse_pack_release, parse_release, tmdb_by_id
+from .tmdb import lookup_pack_movies, lookup_tmdb, parse_pack_release, parse_release, tmdb_by_id
 from .tracker import (build_torrent, host_screenshots, print_description_block,
                       upload_release, update_description)
 
@@ -129,6 +129,9 @@ def resolve_tmdb_manually(job: Job, videos: list[Path], root: Path | None) -> No
             info.extra["pack_title"] = parse_pack_release(job.release)[1]
         if subtype != job.subtype:
             apply_subtype(job, videos, root, subtype)
+        if subtype in PACK_SUBTYPES:
+            info.extra["pack_movies"] = lookup_pack_movies(
+                [path.stem for path in job.sources], subtype in ANIME_SUBTYPES)
         job.info = info
         print(f"Matched on TMDB: {info.label}")
         return
@@ -189,7 +192,8 @@ def process_target(target: Path, media_type: str | None = None) -> bool:
 
     torrent_thread = threading.Thread(target=build_torrent, args=(job,), daemon=True)
     torrent_thread.start()
-    extract_frames(job.sources, job.name, job.out_dir)
+    screenshot_subtype = job.subtype or ("tv" if job.tv_hint else "movie")
+    extract_frames(job.sources, job.name, job.out_dir, subtype=screenshot_subtype)
     pause("Delete unwanted images, remaining images will be uploaded. Press ENTER to continue...\n")
     if not host_screenshots(job):
         print("Screenshot hosting failed - continuing without them; the description can be edited before upload.")

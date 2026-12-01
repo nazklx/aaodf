@@ -17,7 +17,7 @@ _YEAR_RANGE_RE = re.compile(r"\b((?:19|20)\d{2})\s*[-\u2013~]\s*(?:19|20)?\d{2,4
 _PACK_WORD_RE = re.compile(
     r"\b(?:complete|collection|trilogy|duology|quadrilogy|pentalogy|hexalogy|anthology|saga|box\s?set|"
     r"pack|film series|movie series|movies|films)\b", re.I)
-_LEADING_NUMBER_RE = re.compile(r"^\d{1,3}\s*[-.)]?\s+")
+_LEADING_NUMBER_RE = re.compile(r"^\d{1,3}(?:\s*[-.)]\s*|\s+)")
 
 def parse_release(release: str, anime: bool = False) -> tuple[str, int | None, bool]:
     text = re.sub(r"[{\[].*?[}\]]", " ", release)
@@ -182,6 +182,42 @@ def tmdb_details(info: TmdbInfo) -> None:
             if isinstance(p, dict) and p.get("job") == "Director" and p.get("name"))),
     }
 
+def lookup_pack_movies(names: list[str], anime: bool = False) -> list[dict]:
+    """Look up each movie file separately so pack descriptions can show per-film details."""
+    movies = []
+    for name in names:
+        clean_name = _LEADING_NUMBER_RE.sub("", name)
+        title, year, _ = parse_release(clean_name, anime=anime)
+        movie = {"title": title or clean_name, "year": year, "overview": "", "extra": {},
+                 "id": 0, "imdb_id": 0, "tmdb_url": "", "imdb_url": ""}
+        if not title:
+            movies.append(movie)
+            continue
+        try:
+            print(f'Searching TMDB for pack movie "{title}"' + (f" ({year})..." if year else "..."))
+            info = tmdb_find(title, year, False, only="movie")
+        except (requests.RequestException, ValueError) as exc:
+            print(f"TMDB lookup failed for pack movie {name}: {short_msg(exc)}")
+            movies.append(movie)
+            continue
+        if info is None:
+            movies.append(movie)
+            continue
+        try:
+            tmdb_external_ids(info)
+        except (requests.RequestException, ValueError) as exc:
+            print(f"Could not fetch external ids for {info.label}: {short_msg(exc)}")
+        try:
+            tmdb_details(info)
+        except (requests.RequestException, ValueError) as exc:
+            print(f"Could not fetch additional details for {info.label}: {short_msg(exc)}")
+        movie.update(title=info.title, year=info.year, overview=info.overview, extra=info.extra,
+                     id=info.id, imdb_id=info.imdb_id,
+                     tmdb_url=f"https://www.themoviedb.org/movie/{info.id}" if info.id else "",
+                     imdb_url=f"https://www.imdb.com/title/tt{info.imdb_id:07d}/" if info.imdb_id else "")
+        movies.append(movie)
+    return movies
+
 def lookup_tmdb(release: str, tv_hint: bool = False, subtype: str = "", names: list[str] | None = None) -> TmdbInfo | None:
     """TMDB match for a release. `subtype` (see core.VIDEO_SUBTYPES) fixes movie vs TV and enables
     anime title cleaning and movie packs; `names` are the pack's file names (stems)."""
@@ -218,6 +254,8 @@ def lookup_tmdb(release: str, tv_hint: bool = False, subtype: str = "", names: l
         print(f"Could not fetch additional TMDB details: {short_msg(e)}")
     if pack_title:
         info.extra["pack_title"] = pack_title
+    if subtype in PACK_SUBTYPES:
+        info.extra["pack_movies"] = lookup_pack_movies(names or [], anime)
     if not info.overview:
         print("TMDB has no description for this title.")
     return info
