@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from .models import Job
 
-from .config import get_movie_screenshot_count, get_screenshot_settings
+from .config import get_screenshot_settings
 
 VIDEO_EXTS = {".mkv", ".mp4"}
 FRAME_WORKERS = 4
@@ -270,33 +270,11 @@ def plan_episode_frames(videos: list[Path], workers: int, frame_count: int) -> l
             plan.append((video, int(lo + (j + random.random()) * step)))
     return plan
 
-def extract_frames(videos: list[Path], name: str, out_dir: Path, jitter: bool = False,
-                   subtype: str = "") -> None:
+def extract_frames(videos: list[Path], name: str, out_dir: Path, jitter: bool = False) -> None:
     frame_count, first_frame_at, frame_step = get_screenshot_settings()
     workers = min(FRAME_WORKERS, os.cpu_count() or 1)
     jobs = []
-    if subtype in MOVIE_SUBTYPES:
-        per_movie = get_movie_screenshot_count()
-        for movie_index, video in enumerate(videos, 1):
-            duration = video_duration(video)
-            if duration and duration > 2:
-                lo, hi = duration * 0.08, duration * 0.92
-                step = (hi - lo) / per_movie
-                timestamps = [int(lo + (i + 0.5) * step) for i in range(per_movie)]
-                if jitter:
-                    reach = max(0, int(step * 0.25))
-                    timestamps = [max(1, ts + random.randint(-reach, reach)) for ts in timestamps]
-            else:
-                timestamps = [first_frame_at + i * frame_step for i in range(per_movie)]
-            for frame_index, ts in enumerate(timestamps, 1):
-                if duration is not None and ts >= duration:
-                    continue
-                out = out_dir / f"{name}_movie_{movie_index:02d}_frame_{frame_index:02d}.png"
-                jobs.append((len(jobs) + 1, video, ts, out,
-                             f"Movie {movie_index} ({video.name}) at {ts}s"))
-        print(f"Extracting {len(jobs)} frames ({per_movie} per movie across {len(videos)} movie(s); "
-              f"{workers} at a time)...")
-    elif len(videos) == 1:
+    if len(videos) == 1:
         video = videos[0]
         duration = video_duration(video)
         for i in range(frame_count):

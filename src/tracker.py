@@ -1041,12 +1041,11 @@ def make_screenshots(job: Job, jitter: bool = False, extract_frames_func=None) -
     for old in job.out_dir.glob("*.png"):
         old.unlink()
     if extract_frames_func:
-        subtype = job.subtype or ("tv" if job.tv_hint else "movie")
-        extract_frames_func(job.sources, job.name, job.out_dir, jitter=jitter, subtype=subtype)
+        extract_frames_func(job.sources, job.name, job.out_dir, jitter=jitter)
 
 def host_screenshots(job: Job) -> bool:
     from .uploaders import upload_image
-    from .core import MOVIE_SUBTYPES, short_name
+    from .core import short_name
     import sys
     from pathlib import Path
 
@@ -1057,7 +1056,6 @@ def host_screenshots(job: Job) -> bool:
 
     total = len(files)
     links: list[str] = []
-    screenshot_groups: dict[int, list[str]] = {}
     failed: list[Path] = []
     
     for n, f in enumerate(files, 1):
@@ -1066,16 +1064,12 @@ def host_screenshots(job: Job) -> bool:
         print("\n".join(log), flush=True)
         if bb:
             links.append(bb)
-            match = re.search(r"_movie_(\d+)_frame_\d+", f.stem)
-            if (job.subtype in MOVIE_SUBTYPES or (not job.subtype and not job.tv_hint)) and match:
-                screenshot_groups.setdefault(int(match.group(1)) - 1, []).append(bb)
         else:
             failed.append(f)
 
     print(f"\nUploaded {len(links)}/{total} images.")
     if failed:
         print("Failed: " + ", ".join(short_name(f, 24) for f in failed))
-    job.screenshot_groups = screenshot_groups
     update_description(job, links=links)
     return True
 

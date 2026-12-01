@@ -319,9 +319,7 @@
   /* ------------------------------------------------------------------ drawing */
 
   const QUERY_HINT = {
-    movie: "Title (year) or TMDB id", moviepack: "Pack title or TMDB id",
-    tv: "Show title (year) or TMDB id", anime: "Anime show title or TMDB id",
-    animemovie: "Anime movie title or TMDB id", animemoviepack: "Anime movie pack title or TMDB id",
+    movie: "Title (year) or TMDB id", tv: "Show title (year) or TMDB id",
     music: "Artist - Album (Year) or MusicBrainz release id", audiobook: "Author - Title or ISBN", book: "Author - Title or ISBN",
   };
 

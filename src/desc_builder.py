@@ -42,13 +42,8 @@ CONTEXT_FILE = "description_context.json"
 CREDIT_BBCODE = ("[center][size=12]Uploaded using [url=https://github.com/nazklx/aaodf]"
                  "Breakadawn's Uploader Tool[/url][/size][/center]")
 
-CATEGORIES = {
-    "movie": "Movie", "moviepack": "Movie pack", "tv": "TV show", "anime": "Anime",
-    "animemovie": "Anime movie", "animemoviepack": "Anime movie pack",
-    "music": "Music", "audiobook": "Audiobook", "book": "Book",
-}
-PACK_CATEGORIES = ("moviepack", "animemoviepack")
-VIDEO = ("movie", "moviepack", "tv", "anime", "animemovie", "animemoviepack")
+CATEGORIES = {"movie": "Movie", "tv": "TV show", "music": "Music", "audiobook": "Audiobook", "book": "Book"}
+VIDEO = ("movie", "tv")
 MAX_PRESETS = 200
 MAX_TEMPLATE = 100_000
 MAX_DESCRIPTION = 200_000        # the tracker form rejects anything longer (see tracker.apply_edits)
@@ -73,7 +68,6 @@ class Var:
 
 _ALL = tuple(CATEGORIES)
 _VID = VIDEO
-_TV = ("tv", "anime")
 _AUD = ("audiobook", "book")
 
 VARIABLES: list[Var] = [
@@ -83,8 +77,8 @@ VARIABLES: list[Var] = [
     Var("title_year", "Title (Year)", "Title", _ALL),
     Var("creator", "Artist / author", "Title", ("music", "audiobook", "book")),
     Var("tagline", "Tagline", "Story", _VID),
-    Var("overview", "Synopsis / description", "Story", _VID + _AUD),
-    Var("genres", "Genres", "Details", _VID + ("music",)),
+    Var("overview", "Synopsis / description", "Story", ("movie", "tv", "audiobook", "book")),
+    Var("genres", "Genres", "Details", ("movie", "tv", "music")),
     Var("runtime", "Runtime", "Details", _VID),
     Var("release_date", "Release / air date", "Details", _VID),
     Var("status", "Status", "Details", _VID),
@@ -92,12 +86,12 @@ VARIABLES: list[Var] = [
     Var("countries", "Countries", "Details", _VID),
     Var("rating", "Rating (x/10)", "Details", _VID),
     Var("votes", "Vote count", "Details", _VID),
-    Var("networks", "TV networks", "Details", _TV),
-    Var("seasons", "Season count", "Details", _TV),
-    Var("episodes", "Episode count", "Details", _TV),
-    Var("season_tag", "Season / episode tag (S01E02)", "Details", _TV),
+    Var("networks", "TV networks", "Details", ("tv",)),
+    Var("seasons", "Season count", "Details", ("tv",)),
+    Var("episodes", "Episode count", "Details", ("tv",)),
+    Var("season_tag", "Season / episode tag (S01E02)", "Details", ("tv",)),
     Var("directors", "Directors", "People", _VID),
-    Var("creators", "Created by", "People", _TV),
+    Var("creators", "Created by", "People", ("tv",)),
     Var("cast", "Top cast", "People", _VID),
     Var("label", "Record label", "Music", ("music",)),
     Var("country", "Release country", "Music", ("music",)),
@@ -130,9 +124,6 @@ VARIABLES: list[Var] = [
     Var("screenshots", "Screenshots, one per line", "Images", _VID, True),
     Var("screenshots_inline", "Screenshots, side by side", "Images", _VID, True),
     Var("screenshot_count", "Screenshot count", "Images", _VID),
-    Var("movie_filenames", "Movie pack filenames", "Pack", PACK_CATEGORIES),
-    Var("movie_pack_classic", "Per-movie description, info and screenshots", "Pack", PACK_CATEGORIES, True),
-    Var("movie_pack_nfo", "Per-movie NFO description, info and screenshots", "Pack", PACK_CATEGORIES, True),
     Var("release_name", "Release name", "Release", _ALL),
     Var("source", "Media source (BluRay, WEB-DL...)", "Release", _VID),
     Var("resolution", "Resolution", "Release", _VID),
@@ -188,90 +179,9 @@ def _defang(text: str) -> str:
     return _TAG_LIKE_RE.sub("[​", text)
 
 
-def _safe_text(value: object) -> str:
-    return _defang(_txt(value))
-
-
-def _pack_movie_blocks(files: list[str], movie_data: list, screenshot_groups: dict[int, list[str]],
-                       nfo: bool = False, fallback_info: TmdbInfo | None = None) -> str:
-    """Render a pack's films in source order, keeping each film's hosted screenshots with its details."""
-    blocks = []
-    for index, filename in enumerate(files):
-        data = movie_data[index] if index < len(movie_data) and isinstance(movie_data[index], dict) else {}
-        extra = data.get("extra") if isinstance(data.get("extra"), dict) else {}
-        if not data and index == 0 and fallback_info is not None:
-            data = {"title": fallback_info.title, "year": fallback_info.year,
-                    "overview": fallback_info.overview, "extra": fallback_info.extra,
-                    "id": fallback_info.id, "imdb_id": fallback_info.imdb_id}
-            extra = fallback_info.extra or {}
-        title = _safe_text(data.get("title")) or _safe_text(Path(filename).stem)
-        year = _safe_text(data.get("year"))
-        label = f"{title} ({year})" if year else title
-        overview = _safe_text(data.get("overview"))
-        screenshots = [link for link in screenshot_groups.get(index, []) if isinstance(link, str) and link.strip()]
-        values = [
-            ("Original title", extra.get("original_title")),
-            ("Genres", extra.get("genres")),
-            ("Runtime", extra.get("runtime_label")),
-            ("Rating", f"{extra.get('rating')}/10" if extra.get("rating") else ""),
-            ("Votes", extra.get("votes")),
-            ("Release date", extra.get("release_date")),
-            ("Language", extra.get("original_language")),
-            ("Country", extra.get("countries")),
-            ("Director", extra.get("directors")),
-            ("Cast", extra.get("cast")),
-        ]
-        info_lines = [f"[b]{name}:[/b] {_safe_text(value)}"
-                      for name, value in values if _txt(value)]
-        movie_id = _txt(data.get("id"))
-        imdb_id = _txt(data.get("imdb_id"))
-        tmdb_url = _txt(data.get("tmdb_url")) or (
-            f"https://www.themoviedb.org/movie/{movie_id}" if movie_id else "")
-        imdb_url = _txt(data.get("imdb_url")) or (
-            f"https://www.imdb.com/title/tt{int(imdb_id):07d}/"
-            if imdb_id.isdigit() else "")
-        if tmdb_url:
-            info_lines.append(f"[b]TMDB:[/b] [url={tmdb_url}]Movie page[/url]")
-        if imdb_url:
-            info_lines.append(f"[b]IMDb:[/b] [url={imdb_url}]Title page[/url]")
-        if nfo:
-            details = [f" Filename ..: {_safe_text(filename)}", f" Title .....: {label}"]
-            detail_labels = [
-                ("Genre", extra.get("genres")), ("Runtime", extra.get("runtime_label")),
-                ("Rating", f"{extra.get('rating')}/10" if extra.get("rating") else ""),
-                ("Release", extra.get("release_date")), ("Language", extra.get("original_language")),
-                ("Country", extra.get("countries")), ("Director", extra.get("directors")),
-                ("Cast", extra.get("cast")),
-            ]
-            details.extend(f" {name:<10}: {_safe_text(value)}" for name, value in detail_labels if _txt(value))
-            if tmdb_url:
-                details.append(f" TMDB .....: {tmdb_url}")
-            if imdb_url:
-                details.append(f" IMDb ......: {imdb_url}")
-            body_parts = [f"[b]Movie {index + 1}: {label}[/b]"]
-            if overview:
-                body_parts.extend(("[b]Description[/b]",
-                                   "[code]\n" + _indent(_wrap(overview, 70), 1) + "\n[/code]"))
-            body_parts.extend(("[b]Info[/b]", "[code]\n" + "\n".join(details) + "\n[/code]"))
-            body = "\n\n".join(body_parts)
-        else:
-            body_parts = [f"[b][size=18]Movie {index + 1}: {label}[/size][/b]"]
-            if overview:
-                body_parts.extend(("[b]Description[/b]", overview))
-            if info_lines:
-                body_parts.extend(("[b]Info[/b]", "\n".join(info_lines)))
-            body = "\n\n".join(body_parts)
-        if screenshots:
-            body += "\n\n[b]Screenshots[/b]\n" + "\n".join(screenshots)
-        blocks.append(body)
-    return "\n\n".join(blocks)
-
-
 def build_context(category: str, *, info: TmdbInfo | None = None, meta: MediaMeta | None = None,
                   tags: dict | None = None, release: str = "", file_count: int = 0, total_size: int = 0,
-                  season_tag: str = "", links: list[str] | None = None,
-                  movie_files: list[str] | None = None,
-                  movie_screenshots: dict[int, list[str]] | None = None) -> dict[str, str]:
+                  season_tag: str = "", links: list[str] | None = None) -> dict[str, str]:
     """Every variable as text. Missing data is the empty string, never an error."""
     from .core import human_size
     tags = tags or {}
@@ -281,8 +191,7 @@ def build_context(category: str, *, info: TmdbInfo | None = None, meta: MediaMet
     if category in VIDEO:
         if info is not None:
             extra = info.extra or {}
-            c["title"] = _txt(extra.get("pack_title") if category in PACK_CATEGORIES else info.title)
-            c["title"] = c["title"] or _txt(info.title)
+            c["title"] = _txt(info.title)
             c["year"] = _txt(info.year)
             c["overview"] = _txt(info.overview)
             original = _txt(extra.get("original_title"))
@@ -330,15 +239,6 @@ def build_context(category: str, *, info: TmdbInfo | None = None, meta: MediaMet
         c["screenshots"] = "\n".join(links)
         c["screenshots_inline"] = " ".join(links)
         c["screenshot_count"] = _txt(len(links))
-        if category in PACK_CATEGORIES:
-            files = [str(name) for name in (movie_files or [])]
-            c["movie_filenames"] = "\n".join(f"{i}. {name}" for i, name in enumerate(files, 1))
-            movie_data = (info.extra or {}).get("pack_movies", []) if info else []
-            groups = movie_screenshots or {}
-            c["movie_pack_classic"] = _pack_movie_blocks(
-                files, movie_data, groups, fallback_info=info)
-            c["movie_pack_nfo"] = _pack_movie_blocks(
-                files, movie_data, groups, nfo=True, fallback_info=info)
     else:
         c["file_format"] = _txt(tags.get("format"))
         c["narrator"] = _txt(tags.get("narrator"))
@@ -393,9 +293,6 @@ def category_for_job(job) -> str:
     kind = getattr(job, "media_kind", "video") or "video"
     if kind != "video":
         return kind if kind in CATEGORIES else "book"
-    subtype = getattr(job, "subtype", "")
-    if subtype in CATEGORIES:
-        return subtype
     info = getattr(job, "info", None)
     if info is not None:
         return "tv" if info.kind == "tv" else "movie"
@@ -423,13 +320,10 @@ def context_from_job(job, links: list[str] | None = None) -> tuple[str, dict[str
             size += path.stat().st_size
         except OSError:
             pass
-    sources = getattr(job, "sources", []) or []
     return category, build_context(
         category, info=job.info, meta=job.meta, tags=job.tags, release=job.release,
         file_count=len(job.sources), total_size=size, season_tag=season_tag,
-        links=job.links if links is None else links,
-        movie_files=[path.name for path in sources] if category in PACK_CATEGORIES else None,
-        movie_screenshots=getattr(job, "screenshot_groups", {}) if category in PACK_CATEGORIES else None)
+        links=job.links if links is None else links)
 
 
 # --------------------------------------------------------------------------- template language
@@ -843,35 +737,6 @@ _MOVIE_NFO = """[center][b]{{release_name}}[/b]
 
 {{credit}}"""
 
-_MOVIEPACK_CLASSIC = """[center][size=26][b][color=#2be598]Movie Pack[/color][/b][/size]
-[size=20][b]{{title_year}}[/b][/size]
-{{poster}}[/center]
-
-[b]Movie files[/b]
-[code]
-{{movie_filenames}}
-[/code]
-
-{{movie_pack_classic}}
-
-{{credit}}"""
-
-_MOVIEPACK_NFO = """[center][b]{{release_name}}[/b]
-[size=20][b]Movie Pack[/b][/size]
-{{poster}}[/center]
-
-[b]Movie files[/b]
-[code]
-{{movie_filenames}}
-[/code]
-
-{{movie_pack_nfo}}
-
-{{credit}}"""
-
-_ANIME_MOVIEPACK_CLASSIC = _MOVIEPACK_CLASSIC.replace("Movie Pack", "Anime Movie Pack")
-_ANIME_MOVIEPACK_NFO = _MOVIEPACK_NFO.replace("Movie Pack", "Anime Movie Pack")
-
 _TV_NFO = """[center][b]{{release_name}}[/b]
 {{poster}}[/center]
 
@@ -1097,16 +962,8 @@ _BOOK_NFO = """[center][b]{{release_name}}[/b]
 _BUILTIN = [
     ("builtin-movie-classic", "Classic", "movie", _MOVIE_CLASSIC),
     ("builtin-movie-nfo", "Scene / NFO style", "movie", _MOVIE_NFO),
-    ("builtin-moviepack-classic", "Classic", "moviepack", _MOVIEPACK_CLASSIC),
-    ("builtin-moviepack-nfo", "Scene / NFO style", "moviepack", _MOVIEPACK_NFO),
     ("builtin-tv-classic", "Classic", "tv", _TV_CLASSIC),
     ("builtin-tv-nfo", "Scene / NFO style", "tv", _TV_NFO),
-    ("builtin-anime-classic", "Classic", "anime", _TV_CLASSIC),
-    ("builtin-anime-nfo", "Scene / NFO style", "anime", _TV_NFO),
-    ("builtin-animemovie-classic", "Classic", "animemovie", _MOVIE_CLASSIC),
-    ("builtin-animemovie-nfo", "Scene / NFO style", "animemovie", _MOVIE_NFO),
-    ("builtin-animemoviepack-classic", "Classic", "animemoviepack", _ANIME_MOVIEPACK_CLASSIC),
-    ("builtin-animemoviepack-nfo", "Scene / NFO style", "animemoviepack", _ANIME_MOVIEPACK_NFO),
     ("builtin-music-album", "Album", "music", _MUSIC_ALBUM),
     ("builtin-music-nfo", "Scene / NFO style", "music", _MUSIC_NFO),
     ("builtin-audiobook-classic", "Classic", "audiobook", _AUDIOBOOK),
@@ -1330,8 +1187,7 @@ _SAMPLE_LINKS = [f"[url=https://example.com/full{i}.png][img]https://example.com
 def sample_context(category: str) -> dict[str, str]:
     """Believable made-up data so a template can be tried before any API is queried."""
     if category in VIDEO:
-        tv = category in _TV
-        pack = category in PACK_CATEGORIES
+        tv = category == "tv"
         extra = {
             "original_title": "", "tagline": "Every harbor keeps a secret.", "genres": ["Drama", "Thriller"],
             "runtime_label": "45m" if tv else "2h 6m", "release_date": "2019-10-04", "status": "Ended" if tv else "Released",
@@ -1350,28 +1206,6 @@ def sample_context(category: str) -> dict[str, str]:
         tags = {"resolution": "1080p", "source": "BluRay", "remux": False, "audio": "DTS-HD MA 5.1",
                 "video": "x265", "group": "EXAMPLE", "edition": None, "hdr": "HDR10"}
         name = "Midnight.Harbor." + ("S02.1080p.BluRay.x265-EXAMPLE" if tv else "2019.1080p.BluRay.x265-EXAMPLE")
-        if pack:
-            second_extra = dict(extra, genres=["Mystery", "Drama"], runtime_label="1h 52m",
-                                release_date="2021-03-12", directors=["Morgan Example"],
-                                cast=["Alex Sample", "Jamie Demo"], rating=7.4, votes=982)
-            info.extra["pack_title"] = "Midnight Harbor Collection"
-            info.extra["pack_movies"] = [
-                {"title": "Midnight Harbor", "year": 2019, "overview": info.overview,
-                 "extra": extra, "id": 100001, "imdb_id": 1234567,
-                 "tmdb_url": "https://www.themoviedb.org/movie/100001",
-                 "imdb_url": "https://www.imdb.com/title/tt1234567/"},
-                {"title": "The Last Lighthouse", "year": 2021,
-                 "overview": "A missing keeper's journal leads two strangers to the island where their families first met.",
-                 "extra": second_extra, "id": 100002, "imdb_id": 7654321,
-                 "tmdb_url": "https://www.themoviedb.org/movie/100002",
-                 "imdb_url": "https://www.imdb.com/title/tt7654321/"},
-            ]
-            return build_context(
-                category, info=info, tags=tags, release=name, file_count=2,
-                total_size=24 * 1024 ** 3, links=_SAMPLE_LINKS,
-                movie_files=["01.Midnight.Harbor.2019.1080p.BluRay.mkv",
-                             "02.The.Last.Lighthouse.2021.1080p.BluRay.mkv"],
-                movie_screenshots={0: _SAMPLE_LINKS[:2], 1: _SAMPLE_LINKS[2:]})
         return build_context(category, info=info, tags=tags, release=name, file_count=18 if tv else 1,
                              total_size=(38 if tv else 12) * 1024 ** 3, season_tag="S02" if tv else "",
                              links=_SAMPLE_LINKS)

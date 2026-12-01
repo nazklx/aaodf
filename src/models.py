@@ -56,7 +56,6 @@ class Job:
     info: TmdbInfo | None = None
     overview: str = ""
     links: list[str] = field(default_factory=list)
-    screenshot_groups: dict[int, list[str]] = field(default_factory=dict)
     description: str = ""
     auto_description: str = ""      # the last automatically generated description (to tell edits apart)
     preset: str = ""                # description builder preset in use, "" = standard generator

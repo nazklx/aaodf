@@ -1,7 +1,3 @@
-## Version 1.2.13 - Movie/Packs support
-
-Adding additional support for Movie/Packs
-
 ## Version 1.2.12 - Minor updates & fixes
 
 Fix movie pack detection, add fallback prompt in case media type or tmdb info is not found automatically. Fix the broken links returned by the fallback image uploader. 

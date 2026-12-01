@@ -9,7 +9,7 @@ import argparse
 from pathlib import Path
 
 from src.config import config
-from src.core import episode_info, extract_frames, find_videos, pick_sources
+from src.core import extract_frames, find_videos, pick_sources
 from src.media import normalize_hint, video_subtype
 
 
@@ -22,16 +22,13 @@ def main() -> int:
     out = Path(a.out)
     target = Path(a.target)
     subtype = video_subtype(normalize_hint(config.get("media_type", "auto")))
-    videos = find_videos(target)
-    sources = pick_sources(videos, subtype, target if target.is_dir() else None)
+    sources = pick_sources(find_videos(target), subtype, target if target.is_dir() else None)
     if not sources:
         print("No videos found")
         return 1
-    if not subtype:
-        subtype = "tv" if any(episode_info(path) for path in videos) else "movie"
     for old in out.glob("*.png"):
         old.unlink()
-    extract_frames(sources, a.name, out, jitter=True, subtype=subtype)
+    extract_frames(sources, a.name, out, jitter=True)
     return 0
 
 
