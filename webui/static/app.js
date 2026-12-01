@@ -200,7 +200,7 @@ function optionsPanel(o) {
   const c = state.config || {};
   const client = c.download_client;
   const defaultDir = client ? (client.type === "transmission" ? client.download_dir : client.save_path) : "";
-  const note = h("div", { class: "notice small" }, "Fully unattended: images and the release go out without any prompt.");
+  const note = h("div", { class: "notice small" }, "Fully unattended: images and the release go out without any prompt, unless the job has to ask for the media type or a TMDB link.");
   const sync = () => { note.hidden = !(!o.review && o.auto_upload); };
   const chk = (key, label, hint) => h("label", { class: "chk", title: hint || "" },
     h("input", { type: "checkbox", checked: o[key], onchange: (e) => { o[key] = e.target.checked; sync(); } }), label);
@@ -369,7 +369,7 @@ function drawTray() {
 
 function describe(p, i) {
   if (!i.ok) return `${p.split("/").pop()}: ${i.error}`;
-  const what = i.kind && i.kind !== "video" ? `${i.kind}, ${i.sources} file(s)` : `${i.sources} source video(s) of ${i.videos}${i.subtype_label ? ", " + i.subtype_label : i.tv ? ", TV" : ""}`;
+  const what = i.kind && i.kind !== "video" ? `${i.kind}, ${i.sources} file(s)` : `${i.sources} source video(s) of ${i.videos}${i.subtype_label ? ", " + i.subtype_label : i.tv ? ", TV" : ""}${i.needs_type ? " (several videos: you will be asked for the media type)" : ""}`;
   return `${i.name} → ${what}; output ${i.out_dir}${i.output_exists ? " (exists, will be overwritten)" : ""}`;
 }
 
@@ -653,6 +653,7 @@ function drawDuplicates() {
 /* ---------------- JOBS tab ---------------- */
 // The detail panel is sticky (see .jobs-detail in style.css) so the open job stays in view while the job list scrolls.
 const jobsUI = { list: h("div"), detail: h("div", { class: "jobs-detail" }), toolbar: h("div", { class: "row" }), logEl: null, logCount: 0, logJob: null, gallery: null, galleryDir: null, sig: "", lastDetail: null };
+const promptDrafts = new Map();  // job id -> answer being typed to the job's question (media type / TMDB link)
 const planDrafts = new Map();   // job id -> edited upload form; survives re-renders and failed attempts
 const STEPS = ["Frames", "Review", "Images", "Finalize", "Upload"];
 const STAGE_IDX = { starting: 0, frames: 0, review: 1, hosting: 2, finalize: 3, confirm: 4, uploading: 4 };
@@ -661,8 +662,8 @@ const STEPS_MEDIA = ["Metadata", "Finalize", "Upload"];
 const STAGE_IDX_MEDIA = { starting: 0, metadata: 0, finalize: 1, confirm: 2, uploading: 2 };
 const isMediaJob = (j) => !!j.media_kind && j.media_kind !== "video";
 const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : null);
-const STATUS_TEXT = { queued: "Queued", running: "Running", awaiting_review: "Needs review", awaiting_confirm: "Confirm upload", finished: "Finished", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted" };
-const isActive = (j) => ["queued", "running", "awaiting_review", "awaiting_confirm"].includes(j.status);
+const STATUS_TEXT = { queued: "Queued", running: "Running", awaiting_input: "Needs input", awaiting_review: "Needs review", awaiting_confirm: "Confirm upload", finished: "Finished", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted" };
+const isActive = (j) => ["queued", "running", "awaiting_input", "awaiting_review", "awaiting_confirm"].includes(j.status);
 
 function buildJobs() {
   $("#tab-jobs").append(jobsUI.toolbar, h("div", { class: "spacer" }),
@@ -688,6 +689,7 @@ function drawJobsList() {
 
 function jobLine(j) {
   if (j.status === "failed" || j.status === "interrupted") return j.error || "";
+  if (j.status === "awaiting_input") return "Waiting for your answer";
   if (j.status === "finished") return j.uploaded ? "Uploaded" + (j.link ? " · " + j.link : "") : j.error || "Ended without upload";
   if (j.stage === "frames") return `Extracting frames ${j.frames_done}/${j.frames_total || "?"}`;
   if (j.stage === "hosting") return `Hosting images ${j.hosted}/${j.hosted_total || "?"}`;
@@ -731,7 +733,7 @@ function drawJobDetail(force) {
   }
   if (jobsUI.gallery) jobsUI.gallery.configure({ editable: reviewing || !isActive(j), onKeep: reviewing ? keepSelected(j.id) : null, busy: j.regenerating });
 
-  const sig = JSON.stringify([j.id, j.status, j.stage, j.regenerating, j.plan, j.error, j.link, j.media_kind, j.subtype, j.source_link, Math.floor(j.percent / 5)]);
+  const sig = JSON.stringify([j.id, j.status, j.stage, j.regenerating, j.plan, j.error, j.link, j.media_kind, j.subtype, j.source_link, j.prompt, Math.floor(j.percent / 5)]);
   const rerender = force || galleryChanged || sig !== jobsUI.sig || jobsUI.logJob !== j.id;
   if (rerender) {
     jobsUI.sig = sig;
@@ -755,7 +757,7 @@ function drawJobDetail(force) {
       j.link && h("div", {}, "Link: ", h("a", { href: j.link, target: "_blank", rel: "noreferrer noopener" }, j.link)),
       j.source_link && h("div", {}, "Source link (sent to the tracker): ",
         safeUrl(j.source_link) ? h("a", { href: j.source_link, target: "_blank", rel: "noreferrer noopener" }, j.source_link) : j.source_link),
-      reviewControls(j), confirmControls(j),
+      promptControls(j), reviewControls(j), confirmControls(j),
       h("div", { class: "row" },
         isActive(j) && h("button", { class: "btn danger", onclick: guard(async () => { if (confirm("Cancel this job?")) { await api("POST", `/api/jobs/${j.id}/cancel`, {}); await refreshJobs(); } }) }, "Cancel job"),
         !isActive(j) && h("button", { class: "btn", onclick: guard(async () => { await api("POST", `/api/jobs/${j.id}/retry`, {}); await refreshJobs(); }) }, "Run again"),
@@ -767,6 +769,38 @@ function drawJobDetail(force) {
   }
   if (jobsUI.gallery && (rerender || j.regenerating || ["frames", "review"].includes(j.stage))) jobsUI.gallery.refresh();
   pullLog(j);
+}
+
+// The job's own question: which media type is this (several videos, no season pack), or, after the TMDB
+// lookup failed, the media type plus a TMDB link. The answer goes to that job only.
+function promptControls(j) {
+  if (j.status !== "awaiting_input" || !j.prompt || !j.prompt.choices) return null;
+  const p = j.prompt, tmdb = p.kind === "tmdb";
+  const key = j.id + ":" + p.kind;
+  if (!promptDrafts.has(key)) promptDrafts.set(key, { media_type: p.default ?? "", tmdb: "" });
+  const d = promptDrafts.get(key);
+  const sel = h("select", { onchange: (e) => { d.media_type = e.target.value; } },
+    p.choices.map(([value, label]) => h("option", { value }, label)));
+  sel.value = d.media_type;
+  const send = (body) => guard(async () => {
+    await api("POST", `/api/jobs/${j.id}/answer`, body);   // the draft stays, so a rejected link can be corrected
+    await refreshJobs();
+  });
+  const link = tmdb && h("div", { class: "f wide" }, h("label", {}, "TMDB link"),
+    h("input", { type: "text", value: d.tmdb, placeholder: "https://www.themoviedb.org/movie/603-the-matrix",
+      oninput: (e) => { d.tmdb = e.target.value; } }),
+    h("div", { class: "muted small" }, "Open the title on themoviedb.org and paste its address (movie or tv). Leave it empty to skip TMDB; the upload is then not possible."));
+  return h("div", { class: "notice" },
+    h("strong", {}, tmdb ? "TMDB could not be matched. " : "What is this release? "), p.reason || "",
+    p.error && h("div", { class: "err small" }, p.error),
+    h("div", { class: "spacer" }),
+    h("div", { class: "editform" }, h("div", { class: "f" }, h("label", {}, "Media type"), sel), link && link),
+    h("div", { class: "row" },
+      h("button", { class: "btn primary", onclick: guard(async () => {
+        if (tmdb && !d.tmdb.trim()) throw new Error("Paste the TMDB link, or use ‘Skip TMDB’");
+        await send({ media_type: d.media_type, tmdb: d.tmdb.trim() })();
+      }) }, "Continue"),
+      tmdb && h("button", { class: "btn", onclick: send({ media_type: d.media_type, tmdb: "" }) }, "Skip TMDB")));
 }
 
 function reviewControls(j) {

@@ -74,7 +74,8 @@ def upload_pixhost(file_path: Path) -> tuple[str | None, list[str]]:
 
         image_url = data.get("show_url") or data.get("image_url") or data.get("url")
         if image_url:
-            bbcode = f"[img]{image_url}[/img]"
+            new_image_url = image_url.replace("https://pixhost.cc/show/","https://img3.pixhost.cc/images/")
+            bbcode = f"[img]{new_image_url}[/img]"
             log.append(f"pixhost: OK -> {image_url}")
             return bbcode, log
 

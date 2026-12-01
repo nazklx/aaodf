@@ -1,3 +1,7 @@
+## Version 1.2.12 - Minor updates & fixes
+
+Fix movie pack detection, add fallback prompt in case media type or tmdb info is not found automatically. Fix the broken links returned by the fallback image uploader. 
+
 ## Version 1.2.11 - UI Updates & Fixes
 
 Cleaned up settings and got rid of some useless options that were being tested.

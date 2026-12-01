@@ -240,6 +240,11 @@ def create_app(fs_root: Path, token: str, max_concurrent: int = 1) -> Flask:
                 abort(400, str(exc))
         return action(manager.confirm, jid, bool(body.get("go")), fields)
 
+    @app.post("/api/jobs/<jid>/answer")
+    def job_answer(jid):
+        body = request.get_json(silent=True)
+        return action(manager.answer, jid, body if isinstance(body, dict) else {})
+
     @app.post("/api/jobs/<jid>/regenerate")
     def job_regen(jid):
         return action(manager.regenerate, jid)

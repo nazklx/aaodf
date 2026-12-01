@@ -46,6 +46,10 @@ _SEASON_HINT_RES = (
     re.compile(r"(\d{1,2})(?:st|nd|rd|th)[ ._]Season", re.I),
 )
 _YEAR_IN_NAME_RE = re.compile(r"(?<![A-Za-z0-9])((?:19|20)\d{2})(?![A-Za-z0-9])")
+# A folder named like a season pack: "Show.S01...", "Show Season 2", "2nd Season", "Complete Series".
+_SEASON_PACK_NAME_RE = re.compile(
+    r"(?<![A-Za-z0-9])S\d{1,3}(?![A-Za-z0-9])|\bSeasons?[ ._-]?\d{1,2}\b|"
+    r"\b\d{1,2}(?:st|nd|rd|th)[ ._]Season\b|\bComplete[ ._-]Series\b", re.I)
 
 def err(msg: str) -> None:
     print(msg, file=sys.stderr)
@@ -119,6 +123,33 @@ def _file_size(p: Path) -> int:
     except OSError:
         return 0
 
+def _is_extra(p: Path, root: Path | None) -> bool:
+    try:
+        parts = p.relative_to(root).parts if root else (p.parent.name, p.name)
+    except ValueError:
+        parts = (p.parent.name, p.name)
+    return any(_EXTRA_RE.search(part) for part in parts)
+
+def main_videos(videos: list[Path], root: Path | None = None) -> list[Path]:
+    """The videos of a release without trailers, featurettes and other bonus material."""
+    return [v for v in videos if not _is_extra(v, root)] or list(videos)
+
+def needs_media_type(target: Path, videos: list[Path]) -> bool:
+    """True when auto-detect cannot tell what a folder with several videos is.
+
+    A folder is understood when most of its files carry SxxExx numbering or its name reads like a
+    season pack ("Show.S01...", "Season 2", "Complete Series"). Several videos that fit neither
+    could be a movie pack, a multi-part movie, anime or a TV pack, so the job has to ask."""
+    if not target.is_dir():
+        return False
+    main = main_videos(videos, target)
+    if len(main) < 2:
+        return False
+    numbered = sum(1 for v in main if episode_info(v))
+    if numbered * 2 > len(main):
+        return False
+    return not _SEASON_PACK_NAME_RE.search(target.name)
+
 def pick_sources(videos: list[Path], subtype: str = "", root: Path | None = None) -> list[Path]:
     """The video files of a release that are uploaded and get screenshots, main file first.
 
@@ -131,14 +162,7 @@ def pick_sources(videos: list[Path], subtype: str = "", root: Path | None = None
     if len(videos) <= 1:
         return list(videos)
 
-    def is_extra(p: Path) -> bool:
-        try:
-            parts = p.relative_to(root).parts if root else (p.parent.name, p.name)
-        except ValueError:
-            parts = (p.parent.name, p.name)
-        return any(_EXTRA_RE.search(part) for part in parts)
-
-    main = [v for v in videos if not is_extra(v)] or list(videos)
+    main = main_videos(videos, root)
     if subtype in ("movie", "animemovie"):
         return [max(main, key=lambda p: (_file_size(p), str(p)))]
     anime = subtype in ANIME_SUBTYPES

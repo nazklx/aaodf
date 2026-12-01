@@ -1,7 +1,8 @@
 """Job queue that drives the existing CLI (`python -m src <target>`) as a subprocess.
 
-The CLI blocks on two stdin prompts (review images, confirm upload; music, audiobooks and books
-skip the image review). This module
+The CLI blocks on stdin prompts (review images, confirm upload; music, audiobooks and books
+skip the image review) and sometimes asks a question of its own (media type, TMDB link; see
+src/prompts.py). This module
 watches its stdout for those prompts and answers them when the user clicks a
 button in the UI, so none of the pipeline code needs to change.
 """
@@ -20,14 +21,15 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 from src.config import MEDIA_TYPES, load_config
-from src.core import MOVIE_SUBTYPES, SUBTYPE_LABELS, TV_SUBTYPES, episode_info, find_videos, pick_sources
+from src.core import (MOVIE_SUBTYPES, SUBTYPE_LABELS, TV_SUBTYPES, episode_info, find_videos,
+                      needs_media_type, pick_sources)
 from src.media import detect_kind, media_sources, normalize_hint, video_subtype
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "output"
 STATE_DIR = OUTPUT / ".webui"
-ACTIVE = {"queued", "running", "awaiting_review", "awaiting_confirm"}
-SLOT_HOLDING = {"running", "awaiting_review", "awaiting_confirm"}
+ACTIVE = {"queued", "running", "awaiting_input", "awaiting_review", "awaiting_confirm"}
+SLOT_HOLDING = {"running", "awaiting_input", "awaiting_review", "awaiting_confirm"}
 MAX_LOG_LINES = 5000
 
 # Markers printed by the CLI. Kept in one place because the UI depends on them.
@@ -36,6 +38,8 @@ M_PLAN_START = "Upload details:"
 M_PLAN_END = "1) Upload now"
 M_CONFIRM = "0) Cancel"
 M_FIELDS = "PLAN_FIELDS "       # JSON describing the editable upload form (see src/tracker.py)
+M_PROMPT = "PROMPT "          # JSON question from the CLI (see src/prompts.py), answered with one JSON line
+M_JOB_NAME = "Job name:"      # the name the CLI settled on (it can differ from the one predicted by inspect_target)
 M_BAD_EDIT = "Invalid edit:"
 M_CANNOT_UPLOAD = "Cannot upload:"   # non-video category / type ids are not set
 # MusicBrainz / Open Library progress lines printed by src/musicbrainz.py and src/openlibrary.py
@@ -147,6 +151,8 @@ def inspect_target(target: Path, hint: object = "auto") -> dict:
         }
     subtype = video_subtype(hint)
     videos = find_videos(target)
+    # Several videos that are no season pack: the job will ask for the media type (src/cli.py).
+    needs_type = hint == "auto" and needs_media_type(target, videos)
     sources = pick_sources(videos, subtype, target if target.is_dir() else None)
     first = sources[0]
     multi = len(sources) > 1
@@ -166,6 +172,7 @@ def inspect_target(target: Path, hint: object = "auto") -> dict:
         "tv": False if subtype in MOVIE_SUBTYPES else True if subtype in TV_SUBTYPES else any(episode_info(v) for v in videos),
         "subtype": subtype,
         "subtype_label": SUBTYPE_LABELS.get(subtype, ""),
+        "needs_type": needs_type,
     }
 
 
@@ -191,6 +198,7 @@ class Job:
     error: str | None = None
     plan: list = field(default_factory=list)
     plan_fields: dict = field(default_factory=dict)   # editable upload form, only while awaiting confirmation
+    prompt: dict = field(default_factory=dict)        # the CLI's open question (media type / TMDB link), only while awaiting input
     frames_total: int = 0
     frames_done: int = 0
     hosted: int = 0
@@ -415,6 +423,35 @@ class JobManager:
         self._save()
         return None
 
+    def answer(self, job_id: str, body: dict) -> str | None:
+        """Answer the CLI's open question: {"media_type": ...} and, for the TMDB question, {"tmdb": ...}.
+
+        The chosen media type is kept in the job's options, so a retry does not ask again and the
+        frame regeneration (webui/regen.py) selects the same files as the job."""
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if not job or job.status != "awaiting_input":
+                return "Job is not waiting for an answer"
+            allowed = {value for value, _ in job.prompt.get("choices", [])}
+            media_type = body.get("media_type", "")
+            if not isinstance(media_type, str) or media_type not in allowed:
+                return "Pick one of the offered media types"
+            reply = {"media_type": media_type}
+            if job.prompt.get("kind") == "tmdb":
+                link = body.get("tmdb") or ""
+                if not isinstance(link, str) or len(link) > 300 or any(ord(c) < 32 for c in link):
+                    return "The TMDB link is not valid"
+                reply["tmdb"] = link.strip()
+            if media_type:
+                job.options["media_type"] = media_type
+                self._set_cfg_media_type(job_id, media_type)
+            shown = SUBTYPE_LABELS.get(media_type, "auto-detect")
+            self._append(job_id, f"Answered: media type {shown}" + (f", TMDB {reply['tmdb']}" if reply.get("tmdb") else ""))
+            job.status, job.prompt = "running", {}
+            self._write(job_id, json.dumps(reply) + "\n")
+        self._save()
+        return None
+
     def regenerate(self, job_id: str) -> str | None:
         with self.lock:
             job = self.jobs.get(job_id)
@@ -463,6 +500,7 @@ class JobManager:
         job.status, job.finished = status, time.time()
         job.stage = status
         job.plan_fields = {}
+        job.prompt = {}
         if status in ("finished",) and job.uploaded:
             job.percent = 100
         if error:
@@ -478,6 +516,19 @@ class JobManager:
             with open(STATE_DIR / "logs" / f"{jid}.log", "a", encoding="utf-8") as f:
                 f.write(line + "\n")
         except OSError:
+            pass
+
+    @staticmethod
+    def _set_cfg_media_type(jid: str, media_type: str) -> None:
+        """Put an answered media type into the job's config file, which webui/regen.py reads."""
+        path = STATE_DIR / f"cfg-{jid}.json"
+        try:
+            cfg = json.loads(path.read_text(encoding="utf-8"))
+            cfg["media_type"] = media_type
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(cfg, f)
+        except (OSError, ValueError):
             pass
 
     def _config_for(self, job: Job) -> Path:
@@ -579,8 +630,14 @@ class JobManager:
 
     def _on_line(self, job: Job, line: str) -> None:
         jid = job.id
-        self._append(jid, line)
         s = line.strip()
+        if s.startswith(M_PROMPT):      # the JSON is for the UI; the log gets the question in words
+            try:
+                self._append(jid, "Question: " + str(json.loads(s[len(M_PROMPT):]).get("reason", "")))
+            except (ValueError, AttributeError):
+                self._append(jid, line)
+        else:
+            self._append(jid, line)
         changed = False
 
         if s.startswith(M_FIELDS):
@@ -589,6 +646,22 @@ class JobManager:
             except ValueError:
                 parsed = None
             job.plan_fields = parsed if isinstance(parsed, dict) else {}
+        elif s.startswith(M_PROMPT):
+            try:
+                parsed = json.loads(s[len(M_PROMPT):])
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict) and isinstance(parsed.get("choices"), list):
+                job.prompt = parsed
+                job.status = "awaiting_input"
+                changed = True
+            else:                       # unreadable question: answer with nothing so the CLI carries on
+                self._write(jid, "{}\n")
+        elif s.startswith(M_JOB_NAME):
+            name = s.split(":", 1)[1].strip()
+            if name:
+                job.name, job.out_dir = name, f"UPLOAD.{name}"
+                changed = True
         elif s.startswith("Media type:"):
             job.media_kind = s.split(":", 1)[1].strip()
             changed = True

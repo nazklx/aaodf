@@ -9,14 +9,15 @@ import requests
 from pathlib import Path
 
 from .config import MEDIA_TYPES, config
-from .core import (MOVIE_SUBTYPES, SUBTYPE_LABELS, TV_SUBTYPES, episode_info,
-                   extract_frames, find_videos, human_size, pause, pick_sources)
+from .core import (ANIME_SUBTYPES, MOVIE_SUBTYPES, PACK_SUBTYPES, SUBTYPE_LABELS, TV_SUBTYPES, episode_info,
+                   extract_frames, find_videos, human_size, needs_media_type, pause, pick_sources)
 from .media import (KIND_LABELS, MEDIA_EXTS, build_nfo, detect_kind,
                     lookup_media, media_sources, media_tags, meta_description, normalize_hint, video_subtype)
 from .dupes import check_item, describe_local
 from .descriptions import video_description
-from .models import Job
-from .tmdb import lookup_tmdb
+from .models import Job, TmdbInfo
+from .prompts import ask_media_type, ask_tmdb, parse_tmdb_link
+from .tmdb import lookup_tmdb, parse_pack_release, parse_release, tmdb_by_id
 from .tracker import (build_torrent, host_screenshots, print_description_block,
                       upload_release, update_description)
 
@@ -79,6 +80,69 @@ def process_media_target(target: Path, kind: str) -> bool:
     print()
     return upload_release(job, mediainfo_text)
 
+def _tv_hint(subtype: str, videos: list[Path]) -> bool:
+    return (False if subtype in MOVIE_SUBTYPES else True if subtype in TV_SUBTYPES
+            else any(episode_info(v) for v in videos))
+
+def resolve_tmdb_manually(job: Job, videos: list[Path], root: Path | None) -> None:
+    """The automatic TMDB lookup found nothing: ask for the media type and a TMDB link.
+
+    A link that cannot be read or that contradicts the media type is asked for again; a blank link
+    (or nobody to ask) leaves job.info empty, so the upload is skipped like before."""
+    reason = f'TMDB information could not be retrieved for "{job.release}".'
+    error = ""
+    while True:
+        answer = ask_tmdb(reason, job.subtype, error)
+        link = (answer or {}).get("tmdb", "")
+        if not link:
+            return
+        subtype = answer["media_type"]
+        parsed = parse_tmdb_link(link)
+        if parsed is None:
+            error = "That is not a TMDB link. Use e.g. https://www.themoviedb.org/movie/603 or https://www.themoviedb.org/tv/1396"
+            continue
+        kind, tmdb_id = parsed
+        tv = subtype in TV_SUBTYPES if subtype else job.tv_hint
+        kind = kind or ("tv" if tv else "movie")
+        if (subtype in MOVIE_SUBTYPES and kind == "tv") or (subtype in TV_SUBTYPES and kind == "movie"):
+            error = f"That link is a TMDB {kind} but the media type is {SUBTYPE_LABELS[subtype]}."
+            continue
+        print(f"Looking up TMDB {kind} {tmdb_id}...")
+        try:
+            info = tmdb_by_id(kind, tmdb_id)
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                error = f"TMDB has no {kind} with id {tmdb_id}."
+                continue
+            info = None
+            print(f"TMDB request failed ({exc}); using the id from the link only.")
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            info = None
+            print(f"TMDB request failed ({exc}); using the id from the link only.")
+        if info is None:
+            if subtype in PACK_SUBTYPES:
+                title, _, year = parse_pack_release(job.release)
+            else:
+                title, year, _ = parse_release(job.release, anime=subtype in ANIME_SUBTYPES)
+            info = TmdbInfo(kind=kind, id=tmdb_id, title=title, year=year, overview="")
+        if subtype in PACK_SUBTYPES:
+            info.extra["pack_title"] = parse_pack_release(job.release)[1]
+        if subtype != job.subtype:
+            apply_subtype(job, videos, root, subtype)
+        job.info = info
+        print(f"Matched on TMDB: {info.label}")
+        return
+
+def apply_subtype(job: Job, videos: list[Path], root: Path | None, subtype: str) -> None:
+    """Switch a running job to another media type (the answer to a question asked after the start)."""
+    job.subtype, job.tv_hint = subtype, _tv_hint(subtype, videos)
+    print(f"Video subtype: {SUBTYPE_LABELS[subtype]}" if subtype else "Video subtype: auto-detect")
+    sources = pick_sources(videos, subtype, root)
+    if sources and sources != job.sources:
+        job.sources, job.first = sources, sources[0]
+        print(f"Note: the media type changed the selected files to {len(sources)} video(s); "
+              "the screenshots already taken are not redone.")
+
 def process_target(target: Path, media_type: str | None = None) -> bool:
     hint = normalize_hint(media_type or config.get("media_type", "auto"))
     kind = detect_kind(target, hint)
@@ -89,10 +153,17 @@ def process_target(target: Path, media_type: str | None = None) -> bool:
         return process_media_target(target, kind)
     subtype = video_subtype(hint)
     print("Media type: video")
+    videos = find_videos(target)
+    root = target if target.is_dir() else None
+    if hint == "auto" and needs_media_type(target, videos):
+        answer = ask_media_type(
+            f'"{target.name}" has {len(videos)} video files that do not look like a season pack. '
+            "What type of release is it?")
+        if answer:
+            subtype = answer
     if subtype:
         print(f"Video subtype: {SUBTYPE_LABELS[subtype]}")
-    videos = find_videos(target)
-    sources = pick_sources(videos, subtype, target if target.is_dir() else None)
+    sources = pick_sources(videos, subtype, root)
     first = sources[0]
     multi = len(sources) > 1
 
@@ -111,10 +182,10 @@ def process_target(target: Path, media_type: str | None = None) -> bool:
         target=target, sources=sources, first=first, release=release, name=name,
         out_dir=out_dir, torrent_path=out_dir / f"{name}.torrent",
         nfo_path=out_dir / f"{name}.nfo",
-        tv_hint=(False if subtype in MOVIE_SUBTYPES else True if subtype in TV_SUBTYPES
-                 else any(episode_info(v) for v in videos)),
+        tv_hint=_tv_hint(subtype, videos),
         subtype=subtype,
     )
+    print(f"Job name: {name}")
 
     torrent_thread = threading.Thread(target=build_torrent, args=(job,), daemon=True)
     torrent_thread.start()
@@ -128,6 +199,8 @@ def process_target(target: Path, media_type: str | None = None) -> bool:
     print_torrent_details(job)
 
     job.info = lookup_tmdb(job.release, tv_hint=job.tv_hint, subtype=subtype, names=[p.stem for p in sources])
+    if job.info is None:
+        resolve_tmdb_manually(job, videos, root)
     update_description(job, overview=video_description(job.info, job.release))
     print_description_block(job)
     print("Generating nfo")

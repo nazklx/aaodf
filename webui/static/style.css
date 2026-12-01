@@ -75,7 +75,7 @@ table.fs td.num { text-align: right; color: var(--muted); }
 .job .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill { font-size: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); white-space: nowrap; }
 .pill.running { color: var(--accent); border-color: var(--accent); }
-.pill.awaiting_review, .pill.awaiting_confirm { color: var(--warn); border-color: var(--warn); }
+.pill.awaiting_input, .pill.awaiting_review, .pill.awaiting_confirm { color: var(--warn); border-color: var(--warn); }
 .pill.finished { color: var(--ok); border-color: var(--ok); }
 .pill.failed, .pill.interrupted { color: var(--bad); border-color: var(--bad); }
 .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 8px 0 4px; }
